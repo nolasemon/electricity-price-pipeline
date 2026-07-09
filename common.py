@@ -1,7 +1,19 @@
 import pandas as pd
+import psycopg
 from entsoe.entsoe import EntsoePandasClient
 from entsoe.exceptions import NoMatchingDataError
 from entsoe.mappings import Area
+
+
+def create_tables(cur: psycopg.Cursor):
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS prices (
+            ts TIMESTAMPTZ,
+            area TEXT,
+            price NUMERIC,
+            PRIMARY KEY (ts, area)
+        );
+        """)
 
 
 def fetch_day_ahead_prices(client: EntsoePandasClient, area: Area) -> pd.Series | None:

@@ -5,7 +5,7 @@ from dotenv import load_dotenv
 from entsoe.entsoe import EntsoePandasClient
 from entsoe.mappings import Area, lookup_area
 
-from common import fetch_day_ahead_prices
+from common import create_tables, fetch_day_ahead_prices
 
 
 def ingest(client: EntsoePandasClient, conninfo, areas: list[Area]):
@@ -21,17 +21,6 @@ def ingest(client: EntsoePandasClient, conninfo, areas: list[Area]):
                     continue
                 conn.commit()
                 print("Commited")
-
-
-def create_tables(cur: psycopg.Cursor):
-    cur.execute("""
-        CREATE TABLE IF NOT EXISTS prices (
-            ts TIMESTAMPTZ,
-            area TEXT,
-            price NUMERIC,
-            PRIMARY KEY (ts, area)
-        );
-        """)
 
 
 def ingest_area(client: EntsoePandasClient, cur: psycopg.Cursor, area: Area):
