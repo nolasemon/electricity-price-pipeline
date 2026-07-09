@@ -59,7 +59,7 @@ def main():
     load_dotenv()
 
     client = EntsoePandasClient(api_key=os.environ["API_KEY"])
-    conninfo = f"dbname=electricity user=postgres password={os.environ['POSTGRES_PASSWORD']} host=localhost port=5432"
+    conninfo = f"dbname=electricity user={os.environ['POSTGRES_USER']} password={os.environ['POSTGRES_PASSWORD']} host=localhost port=5432"
 
     areas = [lookup_area(x) for x in ("FI", "FR", "SK", "DE_LU")]
     ingest(client, conninfo, areas)
