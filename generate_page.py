@@ -60,7 +60,7 @@ def main():
         high_price_periods["max"] = high_price_periods["max"] + pd.Timedelta(minutes=15)
 
         data["ts"] = data["ts"].dt.tz_convert(area.tz)
-        fig = px.line(data, x="ts", y="price")
+        fig = px.bar(data, x="ts", y="price", template="plotly_dark")
         fig.add_vline(x=start)
         fig.add_vline(x=end)
 

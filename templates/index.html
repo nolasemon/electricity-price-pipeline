@@ -4,31 +4,86 @@
         <meta charset="UTF-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1.0" />
         <title>Electricity Prices in Slovakia</title>
+        <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@picocss/pico@2/css/pico.min.css" />
+        <style>
+            :root {
+                --pico-font-size: 100%;
+            }
+            body > main {
+                max-width: 720px;
+                margin: 0 auto;
+                padding: 1.5rem 1rem;
+            }
+            .headline {
+                font-size: 1.35rem;
+                font-weight: 600;
+                line-height: 1.4;
+            }
+            .headline mark {
+                padding: 0.05em 0.3em;
+                border-radius: 0.25em;
+            }
+            .meta {
+                color: var(--pico-muted-color);
+                font-size: 0.875rem;
+            }
+            figure {
+                margin: 1.5rem 0 0;
+            }
+            footer {
+                margin-top: 2.5rem;
+                padding-top: 1rem;
+                border-top: 1px solid var(--pico-muted-border-color);
+                font-size: 0.8rem;
+                color: var(--pico-muted-color);
+            }
+        </style>
     </head>
     <body>
-        {% if data_available %}
-        <p>Prices are presented for {{ date }}. {{ week_cmp_html }} </p>
-        <p>
-            Cheapest {{ '%d' | format(hours) }} consecutive hours today are between {{ cheapest_3hours
-            }}, {{ percents | round(0) }}% cheaper than days average.
-        </p>
+        <main>
+            {% if data_available %}
+            <hgroup>
+                <h1>Electricity prices in Slovakia</h1>
+                <p class="meta">Day-ahead prices for {{ date }}. {{ week_cmp_html }}</p>
+            </hgroup>
+
+            <p class="headline">
+                Cheapest {{ '%d' | format(hours) }} consecutive hours today:
+                <mark>{{ cheapest_3hours }}</mark> —
+                {{ percents | round(0) | int }}% cheaper than the day's average.
+            </p>
 
             {% if high_price_periods|length > 0 %}
             <p>
-                Periods, when will price per 1MWh go beyond {{ '%d' | format(threshold) }}€: {{ high_price_periods }}
+                Price exceeds {{ '%d' | format(threshold) }} €/MWh during:
+                {{ high_price_periods }}
             </p>
             {% else %}
             <p>
-                Price per 1MWh won't go beyond {{ threshold | round(0) | int }}€ today.
+                Price never exceeds {{ threshold | round(0) | int }} €/MWh.
             </p>
             {% endif %}
 
-        {{ fig }}
+            <figure>{{ fig }}</figure>
 
-        {% else %}
+            {% else %}
+            <hgroup>
+                <h1>Electricity prices in Slovakia</h1>
+                <p class="meta">Day-ahead prices, updated daily.</p>
+            </hgroup>
+            <article>
+                <p>Today's data isn't available yet — ENTSO-E publishes day-ahead prices in the afternoon. Check back later.</p>
+                <p class="meta">Persistent problem? Contact {{ address }}.</p>
+                <!-- TODO: Replace with real contact -->
+            </article>
+            {% endif %}
 
-        <p>Sorry, data for today is not available yet. Contact {{ address }}</p>
-
-        {% endif %}
+            <footer>
+                Data: <a href="https://transparency.entsoe.eu/">ENTSO-E day-ahead</a>
+                · updated daily
+                · <a href="https://github.com/YOUR_REPO">source on GitHub</a>
+                <!-- TODO: Replace with real repo -->
+            </footer>
+        </main>
     </body>
 </html>
