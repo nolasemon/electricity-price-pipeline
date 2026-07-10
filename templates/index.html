@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="UTF-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+        <title>Electricity Prices in Slovakia</title>
+    </head>
+    <body>
+        {% if data_available %}
+        <p>Prices are presented for {{ date }}. {{ week_cmp_html }} </p>
+        <p>
+            Cheapest {{ '%d' | format(hours) }} consecutive hours today are between {{ cheapest_3hours
+            }}, {{ percents | round(0) }}% cheaper than days average.
+        </p>
+
+            {% if high_price_periods|length > 0 %}
+            <p>
+                Periods, when will price per 1MWh go beyond {{ '%d' | format(threshold) }}€: {{ high_price_periods }}
+            </p>
+            {% else %}
+            <p>
+                Price per 1MWh won't go beyond {{ threshold | round(0) | int }}€ today.
+            </p>
+            {% endif %}
+
+        {{ fig }}
+
+        {% else %}
+
+        <p>Sorry, data for today is not available yet. Contact {{ address }}</p>
+
+        {% endif %}
+    </body>
+</html>

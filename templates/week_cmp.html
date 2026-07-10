@@ -1,0 +1,4 @@
+{% if week_data_available %}
+Today electricity is {{ percents_vs7d | round(0) }}% {{ 'cheaper' if cheaper_vs7d else 'pricier' }} than last week.
+{% else %}
+{% endif %}
