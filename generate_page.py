@@ -1,3 +1,4 @@
+import traceback
 import datetime
 import os
 
@@ -25,10 +26,10 @@ def main():
     week_cmp_tpl = environment.get_template("week_cmp.html")
 
     with open("static/index.html", "w") as file:
-        area = Area.SK
+        area = Area.FI
         duration = 3 * 4
-        date = datetime.date(2026, 7, 9)
-        threshold = 300
+        date = datetime.date(2026, 7, 11)
+        threshold = 25
 
         try:
             end, factor = consecutive_comparison(cur, area, duration, date)
@@ -38,7 +39,7 @@ def main():
         except Exception as e:
             print(f"Data is not available for {date.isoformat()}")
             file.write(template.render(data_available=False, address="XXX"))
-            print(e)
+            traceback.print_exc()
             return
         end = pd.Timestamp(end) + pd.Timedelta(minutes=15)
         end = end.tz_convert(area.tz)
@@ -53,7 +54,9 @@ def main():
         else:
             week_cmp_html = week_cmp_tpl.render(week_data_available=False)
 
-        high_price_periods = pd.Series([pd.Timestamp(p[0]).tz_convert(area.tz) for p in high_price_periods])
+        high_price_periods = pd.Series(
+            [pd.Timestamp(p[0]).tz_convert(area.tz) for p in high_price_periods]
+        )
         high_price_periods = high_price_periods.sort_values()
         groups = (high_price_periods.diff() > pd.Timedelta(minutes=15)).cumsum()
         high_price_periods = high_price_periods.groupby(groups).agg(["min", "max"])
@@ -79,10 +82,17 @@ def main():
                         for _, (start, end) in high_price_periods.iterrows()
                     ]
                 ),
-                fig=fig.to_html(full_html=False, config=dict(displayModeBar=False), include_plotlyjs="cdn"),
+                fig=fig.to_html(
+                    full_html=False,
+                    config=dict(displayModeBar=False),
+                    include_plotlyjs="cdn",
+                ),
             )
         )
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except psycopg.Error:
+        traceback.print_exc()

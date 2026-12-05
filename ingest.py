@@ -5,7 +5,7 @@ from dotenv import load_dotenv
 from entsoe.entsoe import EntsoePandasClient
 from entsoe.mappings import Area, lookup_area
 
-from common import create_tables, fetch_day_ahead_prices
+from common import create_tables, fetch_tomorrow_day_ahead_prices
 
 
 def ingest(client: EntsoePandasClient, conninfo, areas: list[Area]):
@@ -25,12 +25,13 @@ def ingest(client: EntsoePandasClient, conninfo, areas: list[Area]):
 
 def ingest_area(client: EntsoePandasClient, cur: psycopg.Cursor, area: Area):
     print(f"Fetching day ahead prices for {area._name_}")
-    series = fetch_day_ahead_prices(client, area)
+    series = fetch_tomorrow_day_ahead_prices(client, area)
     print("Done")
 
     if series is None:
         return True
 
+    cur.execute("SET TimeZone = UTC;")
     cur.executemany(
         """
         INSERT INTO prices (ts, area, price)
@@ -39,7 +40,7 @@ def ingest_area(client: EntsoePandasClient, cur: psycopg.Cursor, area: Area):
         DO UPDATE SET price = EXCLUDED.price
         WHERE EXCLUDED.price IS NOT NULL
                 """,
-        [(ts.tz_convert("UTC").isoformat(), area, p) for ts, p in series.items()],  # ty:ignore[unresolved-attribute]
+        [(ts.isoformat(), area, p) for ts, p in series.items()],
     )
     return False
 

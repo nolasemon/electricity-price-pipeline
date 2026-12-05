@@ -1,5 +1,4 @@
 import datetime
-import decimal
 import os
 
 import numpy as np
@@ -51,7 +50,9 @@ def populated(conn):
     )
     alpha = 2
     for area in (Area.SK, Area.SE, Area.SI):
-        prices = np.random.randint(1, 300) + np.random.randn(index.shape[0]).cumsum() * alpha
+        prices = (
+            np.random.randint(1, 300) + np.random.randn(index.shape[0]).cumsum() * alpha
+        )
         prices = np.where(prices < 0, -prices, prices)
         prices = np.where(prices > 300, 2 * 300 - prices, prices)
         prices = np.clip(prices, 0, 300)
@@ -82,7 +83,9 @@ def test_populated(populated):
 
 
 def test_inconsecutive(populated):
-    entries = inconsecutive(populated.cursor(), Area.SK, n=12, date=datetime.date(2026, 7, 9))
+    entries = inconsecutive(
+        populated.cursor(), Area.SK, n=12, date=datetime.date(2026, 7, 9)
+    )
     df = pd.DataFrame(entries, columns=["ts", "area", "price", "row_number()"])
     df["ts"] = pd.to_datetime(df["ts"])
     assert (df["area"] == Area.SK.name).all()
@@ -90,7 +93,9 @@ def test_inconsecutive(populated):
 
 
 def test_consecutive(populated):
-    ts, area, price, window_sum, rn = consecutive(populated.cursor(), Area.SK, n=12, date=datetime.date(2026, 7, 9))
+    ts, area, price, window_sum, rn = consecutive(
+        populated.cursor(), Area.SK, n=12, date=datetime.date(2026, 7, 9)
+    )
     try:
         ts = pd.to_datetime(ts)
     except ValueError:
@@ -99,12 +104,14 @@ def test_consecutive(populated):
     start = np.argwhere(prices_simulated[area].index == ts)[0]
     assert len(start) == 1
     start = start[0]
-    assert np.isclose(float(window_sum), prices_simulated[area][start - 11 : start + 1].sum())
+    assert np.isclose(
+        float(window_sum), prices_simulated[area][start - 11 : start + 1].sum()
+    )
 
 
 def test_compare(populated):
     date = datetime.date(2026, 7, 9)
-    (factor,) = compare(populated.cursor(), Area.SK, date=date)
+    factor = compare(populated.cursor(), Area.SK, date=date)
 
     series = prices_simulated[Area.SK.name]
     today_mask = series.index.date == date  # ty:ignore[unresolved-attribute]

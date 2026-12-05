@@ -12,3 +12,6 @@ wheels/
 .env
 
 static
+
+script.py
+test_datetime.py

@@ -5,7 +5,7 @@ from dotenv import load_dotenv
 from entsoe import EntsoePandasClient, mappings
 from entsoe.mappings import lookup_area
 
-from common import fetch_day_ahead_prices
+from common import fetch_tomorrow_day_ahead_prices
 
 
 def main():
@@ -21,7 +21,7 @@ def main():
         return
 
     client = EntsoePandasClient(api_key=os.environ["API_KEY"])
-    result = fetch_day_ahead_prices(client, lookup_area(args.area))
+    result = fetch_tomorrow_day_ahead_prices(client, lookup_area(args.area))
     if result is not None:
         print(result.to_json())
 

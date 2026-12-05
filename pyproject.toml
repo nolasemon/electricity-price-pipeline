@@ -18,3 +18,6 @@ dependencies = [
     "seaborn>=0.13.2",
     "sqlalchemy>=2.0.51",
 ]
+
+[tool.ruff.lint]
+ignore = ["C408"]

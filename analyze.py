@@ -6,6 +6,7 @@ from entsoe.mappings import Area
 
 
 def inconsecutive(cur: psycopg.Cursor, area: Area, n: int, date: datetime.date):
+    cur.execute(f"SET TimeZone = '{area.tz}';")
     return cur.execute(
         """
         WITH cte AS (
@@ -21,6 +22,7 @@ def inconsecutive(cur: psycopg.Cursor, area: Area, n: int, date: datetime.date):
 
 
 def consecutive(cur: psycopg.Cursor, area: Area, n: int, date: datetime.date):
+    cur.execute(f"SET TimeZone = '{area.tz}';")
     return cur.execute(
         """
         WITH cte AS (
@@ -40,14 +42,17 @@ def consecutive(cur: psycopg.Cursor, area: Area, n: int, date: datetime.date):
     ).fetchone()
 
 
-def consecutive_comparison(cur: psycopg.Cursor, area: Area, n: int, date: datetime.date):
+def consecutive_comparison(
+    cur: psycopg.Cursor, area: Area, n: int, date: datetime.date
+):
     result = consecutive(cur, area, n, date)
     if result is None:
         raise Exception(f"No data was found for date {date}")
     end, *_ = result
+    cur.execute(f"SET TimeZone = '{area.tz}';")
     factor = cur.execute(
         """
-        SELECT avg1d.price / cheapest.price
+        SELECT avg1d.price / cheapest.price, avg1d.price, cheapest.price
         FROM (SELECT AVG(price) as price FROM prices WHERE area = %(area)s AND %(date)s::date + INTERVAL '1 day' > ts AND ts >= %(date)s::date) avg1d,
             (SELECT AVG(price) as price FROM prices WHERE area = %(area)s AND %(end)s + INTERVAL '15 minutes' >= ts AND ts > %(end)s - INTERVAL '%(minutes)s minutes') cheapest
         """,
@@ -59,6 +64,7 @@ def consecutive_comparison(cur: psycopg.Cursor, area: Area, n: int, date: dateti
 
 
 def compare(cur: psycopg.Cursor, area: Area, date: datetime.date):
+    cur.execute(f"SET TimeZone = '{area.tz}';")
     result = cur.execute(
         """
         SELECT avg1d.price / avg7d.price
@@ -73,6 +79,7 @@ def compare(cur: psycopg.Cursor, area: Area, date: datetime.date):
 
 
 def get_data(cur: psycopg.Cursor, area: Area, date: datetime.date):
+    cur.execute(f"SET TimeZone = '{area.tz}';")
     return pd.DataFrame(
         data=cur.execute(
             """
@@ -86,7 +93,10 @@ def get_data(cur: psycopg.Cursor, area: Area, date: datetime.date):
     )
 
 
-def get_over_threshold(cur: psycopg.Cursor, area: Area, date: datetime.date, threshold: float):
+def get_over_threshold(
+    cur: psycopg.Cursor, area: Area, date: datetime.date, threshold: float
+):
+    cur.execute(f"SET TimeZone = '{area.tz}';")
     return cur.execute(
         """
         SELECT ts, area, price

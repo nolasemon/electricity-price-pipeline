@@ -50,7 +50,7 @@
             <p class="headline">
                 Cheapest {{ '%d' | format(hours) }} consecutive hours today:
                 <mark>{{ cheapest_3hours }}</mark> —
-                {{ percents | round(0) | int }}% cheaper than the day's average.
+                {{ percents | abs | round(0) | int }}% cheaper than the day's average.
             </p>
 
             {% if high_price_periods|length > 0 %}
