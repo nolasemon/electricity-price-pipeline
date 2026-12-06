@@ -21,3 +21,6 @@ dependencies = [
 
 [tool.ruff.lint]
 ignore = ["C408"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]

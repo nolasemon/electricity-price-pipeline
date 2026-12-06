@@ -1,12 +1,26 @@
-import datetime
+import datetime as dt
 
 import pandas as pd
 import psycopg
 from entsoe.mappings import Area
 
+from src.common import local_midnight
 
-def inconsecutive(cur: psycopg.Cursor, area: Area, n: int, date: datetime.date):
+SLOT_DURATION = 15 * 60
+
+
+def get_slot_count(area: Area, date: dt.date):
+    return (
+        local_midnight(date + dt.timedelta(days=1), area).timestamp() - local_midnight(date, area).timestamp()
+    ) // SLOT_DURATION
+
+
+def inconsecutive(cur: psycopg.Cursor, area: Area, n: int, date: dt.date):
+    if n <= 0:
+        raise ValueError(f"n must be positive, got {n}")
     cur.execute(f"SET TimeZone = '{area.tz}';")
+    if n > (c := get_slot_count(area, date)):
+        raise ValueError(f"n must fit in one day ({c}), got {n}")
     return cur.execute(
         """
         WITH cte AS (
@@ -21,8 +35,12 @@ def inconsecutive(cur: psycopg.Cursor, area: Area, n: int, date: datetime.date):
     ).fetchall()
 
 
-def consecutive(cur: psycopg.Cursor, area: Area, n: int, date: datetime.date):
+def consecutive(cur: psycopg.Cursor, area: Area, n: int, date: dt.date):
+    if n <= 0:
+        raise ValueError(f"n must be positive, got {n}")
     cur.execute(f"SET TimeZone = '{area.tz}';")
+    if n > (c := get_slot_count(area, date)):
+        raise ValueError(f"n must be fit in one day ({c}), got {n}")
     return cur.execute(
         """
         WITH cte AS (
@@ -42,9 +60,7 @@ def consecutive(cur: psycopg.Cursor, area: Area, n: int, date: datetime.date):
     ).fetchone()
 
 
-def consecutive_comparison(
-    cur: psycopg.Cursor, area: Area, n: int, date: datetime.date
-):
+def consecutive_comparison(cur: psycopg.Cursor, area: Area, n: int, date: dt.date):
     result = consecutive(cur, area, n, date)
     if result is None:
         raise Exception(f"No data was found for date {date}")
@@ -63,7 +79,7 @@ def consecutive_comparison(
     return end, factor[0]
 
 
-def compare(cur: psycopg.Cursor, area: Area, date: datetime.date):
+def compare(cur: psycopg.Cursor, area: Area, date: dt.date):
     cur.execute(f"SET TimeZone = '{area.tz}';")
     result = cur.execute(
         """
@@ -78,7 +94,7 @@ def compare(cur: psycopg.Cursor, area: Area, date: datetime.date):
     return result[0]
 
 
-def get_data(cur: psycopg.Cursor, area: Area, date: datetime.date):
+def get_data(cur: psycopg.Cursor, area: Area, date: dt.date):
     cur.execute(f"SET TimeZone = '{area.tz}';")
     return pd.DataFrame(
         data=cur.execute(
@@ -93,9 +109,7 @@ def get_data(cur: psycopg.Cursor, area: Area, date: datetime.date):
     )
 
 
-def get_over_threshold(
-    cur: psycopg.Cursor, area: Area, date: datetime.date, threshold: float
-):
+def get_over_threshold(cur: psycopg.Cursor, area: Area, date: dt.date, threshold: float):
     cur.execute(f"SET TimeZone = '{area.tz}';")
     return cur.execute(
         """

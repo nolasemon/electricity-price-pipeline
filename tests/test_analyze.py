@@ -1,4 +1,4 @@
-import datetime
+import datetime as dt
 import os
 
 import numpy as np
@@ -8,23 +8,28 @@ import pytest
 from dotenv import load_dotenv
 from entsoe.mappings import Area
 
-from analyze import compare, consecutive, inconsecutive
-from common import create_tables
+from src.analyze import compare, consecutive, inconsecutive
+from src.common import create_tables, local_midnight
 
 prices_simulated: dict[str, pd.Series] = {}
+AREAS = (Area.DE_LU, Area.UK, Area.IT_CSUD, Area.SK, Area.SE, Area.SI)
+MIN = 0
+MAX = 300
+START_DATE = pd.to_datetime("2026-01-01")
+END_DATE = pd.to_datetime("2026-12-31 23:59")
 
 
 @pytest.fixture(scope="module")
 def conn():
     load_dotenv()
     conninfo = f"dbname=postgres user={os.environ['POSTGRES_USER']} password={os.environ['POSTGRES_PASSWORD']} host=localhost port=5432"
-    with psycopg.connect(conninfo, autocommit=True) as pconn:
-        with pconn.cursor() as pcur:
-            pcur.execute("CREATE DATABASE test;")
-            conninfo = f"dbname=test user={os.environ['POSTGRES_USER']} password={os.environ['POSTGRES_PASSWORD']} host=localhost port=5432"
-            with psycopg.connect(conninfo) as conn:
-                yield conn
-            pcur.execute("DROP DATABASE test;")
+    with psycopg.connect(conninfo, autocommit=True) as pconn, pconn.cursor() as pcur:
+        pcur.execute("DROP DATABASE IF EXISTS test;")
+        pcur.execute("CREATE DATABASE test;")
+        conninfo = f"dbname=test user={os.environ['POSTGRES_USER']} password={os.environ['POSTGRES_PASSWORD']} host=localhost port=5432"
+        with psycopg.connect(conninfo) as conn:
+            yield conn
+        # pcur.execute("DROP DATABASE test;")
 
 
 @pytest.fixture
@@ -35,7 +40,7 @@ def clean_db(conn):
     conn.commit()
 
 
-@pytest.fixture
+@pytest.fixture(scope="module")
 def populated(conn):
     cur: psycopg.Cursor = conn.cursor()
     create_tables(cur)
@@ -43,19 +48,17 @@ def populated(conn):
 
     np.random.seed(1)
     index = pd.date_range(
-        start=pd.to_datetime("2026-05-09"),
-        end=pd.to_datetime("2026-07-09 23:59"),
+        start=START_DATE,
+        end=END_DATE,
         freq="15min",
         tz="UTC",
     )
     alpha = 2
-    for area in (Area.SK, Area.SE, Area.SI):
-        prices = (
-            np.random.randint(1, 300) + np.random.randn(index.shape[0]).cumsum() * alpha
-        )
-        prices = np.where(prices < 0, -prices, prices)
-        prices = np.where(prices > 300, 2 * 300 - prices, prices)
-        prices = np.clip(prices, 0, 300)
+    for area in AREAS:
+        prices = np.random.randint(1, MAX) + np.random.randn(index.shape[0]).cumsum() * alpha
+        prices = np.where(prices < MIN, -prices, prices)
+        prices = np.where(prices > MAX, 2 * MAX - prices, prices)
+        prices = np.clip(prices, MIN, MAX)
 
         cur.executemany(
             """
@@ -70,54 +73,113 @@ def populated(conn):
         conn.commit()
         prices_simulated[area.name] = pd.Series(prices, index)
     yield conn
-    conn.execute("TRUNCATE TABLE prices")
+    # conn.execute("TRUNCATE TABLE prices")
     conn.commit()
 
 
 def test_populated(populated):
     data = pd.read_sql("SELECT * from prices", populated)
     assert data.shape[0] == sum(map(len, prices_simulated.values()))
-    assert data["price"].min() > 0
-    assert data["price"].max() <= 300
-    assert len(data["area"].unique()) >= 3
+    assert data["price"].min() >= MIN
+    assert data["price"].max() <= MAX
+    assert len(data["area"].unique()) == len(AREAS)
 
 
-def test_inconsecutive(populated):
-    entries = inconsecutive(
-        populated.cursor(), Area.SK, n=12, date=datetime.date(2026, 7, 9)
-    )
+@pytest.mark.parametrize("area", AREAS)
+@pytest.mark.parametrize("n", (12, 2, 45, 1, 96))
+@pytest.mark.parametrize("date", (dt.date(2026, 7, 9),))
+def test_inconsecutive(populated, area, n, date):
+    entries = inconsecutive(populated.cursor(), area, n=n, date=date)
     df = pd.DataFrame(entries, columns=["ts", "area", "price", "row_number()"])
     df["ts"] = pd.to_datetime(df["ts"])
-    assert (df["area"] == Area.SK.name).all()
-    assert df.shape[0] == 12
+    assert (df["area"] == area.name).all()
+    assert df.shape[0] == n
+    # TODO: check actual slots
 
 
-def test_consecutive(populated):
-    ts, area, price, window_sum, rn = consecutive(
-        populated.cursor(), Area.SK, n=12, date=datetime.date(2026, 7, 9)
-    )
+@pytest.mark.parametrize("area", AREAS)
+@pytest.mark.parametrize("n, date", [(100, dt.date(2026, 10, 25)), (92, dt.date(2026, 3, 29))])
+def test_inconsecutive_dst(populated, area, n, date):
+    entries = inconsecutive(populated.cursor(), area, n=n, date=date)
+    df = pd.DataFrame(entries, columns=["ts", "area", "price", "row_number()"])
+    df["ts"] = pd.to_datetime(df["ts"])
+    assert (df["area"] == area.name).all()
+    assert df.shape[0] == n
+    # TODO: check actual slots
+
+
+@pytest.mark.parametrize("area", AREAS)
+@pytest.mark.parametrize("n", (0, -5, 97, 10000))
+@pytest.mark.parametrize("date", (dt.date(2026, 7, 9),))
+def test_inconsecutive_invalid_n(populated, area, n, date):
+    with pytest.raises(ValueError):
+        inconsecutive(populated.cursor(), area, n=n, date=date)
+
+
+@pytest.mark.parametrize("area", AREAS)
+@pytest.mark.parametrize("n, date", [(101, dt.date(2026, 10, 25)), (93, dt.date(2026, 3, 29))])
+def test_inconsecutive_invalid_n_dst(populated, area, n, date):
+    with pytest.raises(ValueError):
+        inconsecutive(populated.cursor(), area, n=n, date=date)
+
+
+@pytest.mark.parametrize("area", AREAS)
+@pytest.mark.parametrize("n", (12, 2, 45, 1))
+@pytest.mark.parametrize("date", (dt.date(2026, 7, 9),))
+def test_consecutive(populated, area, n, date):
+    ts, str_area, price, window_sum, rn = consecutive(populated.cursor(), area, n=n, date=date)
     try:
         ts = pd.to_datetime(ts)
     except ValueError:
         assert False, "ts is not in time format"
-    assert area == Area.SK.name
-    start = np.argwhere(prices_simulated[area].index == ts)[0]
+    assert str_area == area.name
+    start = np.argwhere(prices_simulated[area.name].index == ts)[0]
     assert len(start) == 1
     start = start[0]
-    assert np.isclose(
-        float(window_sum), prices_simulated[area][start - 11 : start + 1].sum()
+    assert float(window_sum) == pytest.approx(prices_simulated[area.name][start - (n - 1) : start + 1].sum())
+
+
+@pytest.mark.parametrize("area", AREAS)
+@pytest.mark.parametrize("n, date", [(100, dt.date(2026, 10, 25)), (92, dt.date(2026, 3, 29))])
+def test_consecutive_dst(populated, area, n, date):
+    ts, str_area, price, window_sum, rn = consecutive(populated.cursor(), area, n=n, date=date)
+    try:
+        ts = pd.to_datetime(ts)
+    except ValueError:
+        assert False, "ts is not in time format"
+    assert str_area == area.name
+    start = np.argwhere(prices_simulated[area.name].index == ts)[0]
+    assert len(start) == 1
+    start = start[0]
+    assert float(window_sum) == pytest.approx(prices_simulated[area.name][start - (n - 1) : start + 1].sum())
+
+
+@pytest.mark.parametrize("area", AREAS)
+@pytest.mark.parametrize("n", (0, -5, 97, 10000))
+@pytest.mark.parametrize("date", (dt.date(2026, 7, 9),))
+def test_consecutive_invalid_n(populated, area, n, date):
+    with pytest.raises(ValueError):
+        consecutive(populated.cursor(), area, n=n, date=date)
+
+
+@pytest.mark.parametrize("area", AREAS)
+@pytest.mark.parametrize("n, date", [(101, dt.date(2026, 10, 25)), (93, dt.date(2026, 3, 29))])
+def test_consecutive_invalid_n_dst(populated, area, n, date):
+    with pytest.raises(ValueError):
+        consecutive(populated.cursor(), area, n=n, date=date)
+
+
+@pytest.mark.parametrize("area", AREAS)
+@pytest.mark.parametrize("date", (dt.date(2026, 7, 9),))
+def test_compare(populated, area: Area, date: dt.date):
+    factor = compare(populated.cursor(), area, date=date)
+    series = prices_simulated[area.name]
+    today_mask = (series.index >= local_midnight(date, area)) & (
+        series.index < local_midnight(date + dt.timedelta(days=1), area)
     )
-
-
-def test_compare(populated):
-    date = datetime.date(2026, 7, 9)
-    factor = compare(populated.cursor(), Area.SK, date=date)
-
-    series = prices_simulated[Area.SK.name]
-    today_mask = series.index.date == date  # ty:ignore[unresolved-attribute]
-    week_mask = (series.index.date < date) & (  # ty:ignore[unresolved-attribute]
-        series.index.date >= date - datetime.timedelta(days=7)  # ty:ignore[unresolved-attribute]
+    week_mask = (series.index < local_midnight(date, area)) & (
+        series.index >= local_midnight(date - dt.timedelta(days=7), area)
     )
 
     expected = series[today_mask].mean() / series[week_mask].mean()
-    assert np.isclose(float(factor), expected)
+    assert float(factor) == pytest.approx(expected)

@@ -1,11 +1,10 @@
 import argparse
 import os
 
+import pandas as pd
 from dotenv import load_dotenv
 from entsoe import EntsoePandasClient, mappings
 from entsoe.mappings import lookup_area
-
-from common import fetch_tomorrow_day_ahead_prices
 
 
 def main():
@@ -21,7 +20,12 @@ def main():
         return
 
     client = EntsoePandasClient(api_key=os.environ["API_KEY"])
-    result = fetch_tomorrow_day_ahead_prices(client, lookup_area(args.area))
+    area = lookup_area(args.area)
+    result = client.query_day_ahead_prices(
+        area,
+        pd.to_datetime("2026-10-31").tz_localize(area.tz),
+        pd.to_datetime("2026-11-01").tz_localize(area.tz),
+    )
     if result is not None:
         print(result.to_json())
 
