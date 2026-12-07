@@ -1,4 +1,5 @@
 import datetime as dt
+import logging
 import os
 
 import psycopg
@@ -6,7 +7,26 @@ from dotenv import load_dotenv
 from entsoe.entsoe import EntsoePandasClient
 from entsoe.mappings import Area, lookup_area
 
-from src.common import create_tables, fetch_day_ahead_prices
+from src.analyze import should_be_published
+from src.common import DataNotAvailable, DataNotPublished, create_tables, fetch_day_ahead_prices
+
+logger = logging.getLogger(__name__)
+
+LEVEL_COLORS = {
+    logging.DEBUG: "\033[36m",  # cyan
+    logging.INFO: "\033[32m",  # green
+    logging.WARNING: "\033[33m",  # yellow
+    logging.ERROR: "\033[31m",  # red
+    logging.CRITICAL: "\033[1;31m",  # bold red
+}
+RESET = "\033[0m"
+
+
+class ColorFormatter(logging.Formatter):
+    def format(self, record):
+        record.levelcolor = LEVEL_COLORS.get(record.levelno, "")
+        record.reset = RESET
+        return super().format(record)
 
 
 def ingest(client: EntsoePandasClient, conninfo, areas: list[Area], date: dt.date):
@@ -15,20 +35,26 @@ def ingest(client: EntsoePandasClient, conninfo, areas: list[Area], date: dt.dat
         conn.commit()
 
         for area in areas:
-            print(f"Processing {area._name_}")
+            logger.debug("Processing %s %s", area.name, date)
             try:
                 ingest_area(client, cur, area, date)
-            except Exception as e:
-                print("Exception occurred", e)
+            except DataNotAvailable:
+                logger.exception("Requested unavailable data %s %s", area.tz, date)
+                continue
+            except DataNotPublished:
+                if should_be_published(area, date, dt.datetime.now()):
+                    logger.error("Requested data for %s %s still is not published", area.tz, date)
+                else:
+                    logger.info("Requested data for %s %s still is not published", area.tz, date)
                 continue
             conn.commit()
-            print("Commited")
+            logger.debug("Commited %s %s", area.name, date)
 
 
 def ingest_area(client: EntsoePandasClient, cur: psycopg.Cursor, area: Area, date: dt.date):
-    print(f"Fetching day ahead prices for {area._name_}")
+    logger.debug("Fetching day ahead prices for %s %s", area.name, date)
     series = fetch_day_ahead_prices(client, area, date)
-    print("Done")
+    logger.debug("Done")
 
     cur.execute("SET TimeZone = UTC;")
     cur.executemany(
@@ -45,6 +71,11 @@ def ingest_area(client: EntsoePandasClient, cur: psycopg.Cursor, area: Area, dat
 
 def main():
     load_dotenv()
+    handler = logging.StreamHandler()
+    handler.setFormatter(
+        ColorFormatter("%(asctime)s %(levelcolor)s%(levelname)-8s%(reset)s %(name)s: %(message)s", datefmt="%Y-%m-%d %H:%M:%S%z")
+    )
+    logging.basicConfig(level=logging.DEBUG, handlers=[handler])
 
     client = EntsoePandasClient(api_key=os.environ["API_KEY"])
     conninfo = f"dbname=electricity user={os.environ['POSTGRES_USER']} password={os.environ['POSTGRES_PASSWORD']} host=localhost port=5432"

@@ -1,3 +1,4 @@
+import logging
 import datetime as dt
 from zoneinfo import ZoneInfo
 
@@ -7,6 +8,11 @@ from entsoe.entsoe import EntsoePandasClient
 from entsoe.exceptions import NoMatchingDataError
 from entsoe.mappings import Area
 
+class DataNotPublished(Exception):
+    pass
+
+class DataNotAvailable(Exception):
+    pass
 
 def create_tables(cur: psycopg.Cursor):
     cur.execute("""
@@ -33,5 +39,10 @@ def fetch_day_ahead_prices(client: EntsoePandasClient, area: Area, date: dt.date
 
     try:
         return client.query_day_ahead_prices(area, start=start, end=end)
-    except NoMatchingDataError:
-        raise Exception(f"Data for date {date} in area {area.name} is not available")
+    except NoMatchingDataError as e:
+        # if date has already passed or begin and data still isn't there
+        # one might suspect it won't be published
+        if date <= dt.datetime.now(ZoneInfo(area.tz)).date():
+            raise DataNotAvailable(f"Data for date {date} in area {area.name} is not available") from e
+        else:
+            raise DataNotPublished(f"Data for date {date} in area {area.name} wasn't published yet") from e
