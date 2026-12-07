@@ -1,6 +1,7 @@
 import datetime as dt
 import logging
 import os
+from zoneinfo import ZoneInfo
 
 import psycopg
 from dotenv import load_dotenv
@@ -51,6 +52,29 @@ def ingest(client: EntsoePandasClient, conninfo, areas: list[Area], date: dt.dat
             logger.debug("Commited %s %s", area.name, date)
 
 
+def ingest_tomorrow(client: EntsoePandasClient, conninfo, areas: list[Area]):
+    with psycopg.connect(conninfo) as conn, conn.cursor() as cur:
+        create_tables(cur)
+        conn.commit()
+
+        for area in areas:
+            date = dt.datetime.now(ZoneInfo(area.tz)).date() + dt.timedelta(days=1)
+            logger.debug("Ingesting tommorow %s %s", area.name, date)
+            try:
+                ingest_area(client, cur, area, date)
+            except DataNotAvailable:
+                logger.exception("Requested unavailable data %s %s", area.tz, date)
+                continue
+            except DataNotPublished:
+                if should_be_published(area, date, dt.datetime.now()):
+                    logger.error("Requested data for %s %s still is not published", area.tz, date)
+                else:
+                    logger.info("Requested data for %s %s still is not published", area.tz, date)
+                continue
+            conn.commit()
+            logger.debug("Commited %s %s", area.name, date)
+
+
 def ingest_area(client: EntsoePandasClient, cur: psycopg.Cursor, area: Area, date: dt.date):
     logger.debug("Fetching day ahead prices for %s %s", area.name, date)
     series = fetch_day_ahead_prices(client, area, date)
@@ -73,16 +97,18 @@ def main():
     load_dotenv()
     handler = logging.StreamHandler()
     handler.setFormatter(
-        ColorFormatter("%(asctime)s %(levelcolor)s%(levelname)-8s%(reset)s %(name)s: %(message)s", datefmt="%Y-%m-%d %H:%M:%S%z")
+        ColorFormatter(
+            "%(asctime)s %(levelcolor)s%(levelname)-8s%(reset)s %(name)s: %(message)s", datefmt="%Y-%m-%d %H:%M:%S%z"
+        )
     )
     logging.basicConfig(level=logging.DEBUG, handlers=[handler])
 
     client = EntsoePandasClient(api_key=os.environ["API_KEY"])
-    conninfo = f"dbname=electricity user={os.environ['POSTGRES_USER']} password={os.environ['POSTGRES_PASSWORD']} host=localhost port=5432"
+    conninfo = f"dbname=electricity user={os.environ['POSTGRES_USER']} password={os.environ['POSTGRES_PASSWORD']} host=db port=5432"
 
-    areas = [lookup_area(x) for x in ("SK",)]
-    date = dt.date(2026, 10, 25)
-    ingest(client, conninfo, areas, date)
+    # areas = list(Area)
+    areas = [Area.SK]
+    ingest_tomorrow(client, conninfo, areas)
 
 
 if __name__ == "__main__":

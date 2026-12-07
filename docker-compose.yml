@@ -1,4 +1,10 @@
 services:
+  ingest:
+    env_file: ".env"
+    build: ./
+    environment:
+      TZ: Europe/Brussels # CET
+    restart: unless-stoppe
   db:
     env_file: ".env"
     image: postgres:17
