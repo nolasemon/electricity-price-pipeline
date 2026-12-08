@@ -4,7 +4,7 @@ services:
     build: ./
     environment:
       TZ: Europe/Brussels # CET
-    restart: unless-stoppe
+    restart: unless-stopped
   db:
     env_file: ".env"
     image: postgres:17
