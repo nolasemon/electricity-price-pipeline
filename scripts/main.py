@@ -23,9 +23,10 @@ def main():
     area = lookup_area(args.area)
     result = client.query_day_ahead_prices(
         area,
-        pd.to_datetime("2026-10-31").tz_localize(area.tz),
-        pd.to_datetime("2026-11-01").tz_localize(area.tz),
+        pd.to_datetime("2026-12-10").tz_localize(area.tz),
+        pd.to_datetime("2026-12-11").tz_localize(area.tz),
     )
+    print(result)
     if result is not None:
         print(result.to_json())
 

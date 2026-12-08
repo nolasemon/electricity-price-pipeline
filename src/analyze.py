@@ -2,10 +2,11 @@ import datetime as dt
 from zoneinfo import ZoneInfo
 
 import pandas as pd
+import numpy as np
 import psycopg
 from entsoe.mappings import Area
 
-from src.common import DataNotPublished, local_midnight
+from src.common import DataNotPublished, local_midnight, BIDDING_TZ
 
 SLOT_DURATION = 15 * 60
 
@@ -19,9 +20,10 @@ class AnalyzeError(Exception):
     pass
 
 
-def get_slot_count(area: Area, date: dt.date):
+def get_date_slot_count(area: Area, date: dt.date):
     return (
-        local_midnight(date + dt.timedelta(days=1), area).timestamp() - local_midnight(date, area).timestamp()
+        local_midnight(date + dt.timedelta(days=1), area).timestamp()
+        - local_midnight(date, area).timestamp()
     ) // SLOT_DURATION
 
 
@@ -41,37 +43,51 @@ def is_query_empty(cur: psycopg.Cursor, area: Area, date: dt.date):
     return len(rows) == 0
 
 
-def may_be_published(area: Area, on: dt.date, now: dt.datetime):
-    local_now = now.astimezone(ZoneInfo(area.tz))
+def may_be_published(on: dt.date, now: dt.datetime | None = None):
+    if now is None:
+        local_now = dt.datetime.now(BIDDING_TZ)
+    else:
+        local_now = now.astimezone(BIDDING_TZ)
     return (on <= local_now.date()) or (
-        on <= local_now.date() + dt.timedelta(days=1) and local_now.hour >= 20 and local_now.minute >= 15
+        on <= local_now.date() + dt.timedelta(days=1)
+        and local_now.time() >= dt.time(12, 55)
     )
 
 
-def should_be_published(area: Area, on: dt.date, now: dt.datetime):
-    # returns whether data should be published already on `on` date
+def should_be_published(date: dt.date, now: dt.datetime | None = None):
+    # returns whether data for given date should be already published
     # TODO: check if request for data was sent, but data wasn't sent back
-    local_now = now.astimezone(ZoneInfo(area.tz))
-    return (on <= local_now.date()) or (
-        on <= local_now.date() + dt.timedelta(days=1) and local_now.hour >= 20 and local_now.minute >= 15
+    if now is None:
+        local_now = dt.datetime.now(BIDDING_TZ)
+    else:
+        local_now = now.astimezone(BIDDING_TZ)
+    return (date <= local_now.date()) or (
+        date <= local_now.date() + dt.timedelta(days=1)
+        and local_now.time() >= dt.time(14, 20)
     )
 
 
 def query_area_date_exceptions(cur: psycopg.Cursor, area: Area, date: dt.date):
     if is_query_empty(cur, area, date):
-        if not may_be_published(area, date, dt.datetime.now()):
-            raise ValueError(f"Data for date {date} in area {area.name} are not meant to be published yet")
-        if not should_be_published(area, date, dt.datetime.now()):
-            raise DataNotPublished(f"Data for date {date} in area {area.name} might not be published yet")
+        if not may_be_published(date):
+            raise ValueError(
+                f"Data for date {date} in area {area.name} are not meant to be published yet"
+            )
+        if not should_be_published(date):
+            raise DataNotPublished(
+                f"Data for date {date} in area {area.name} might not be published yet"
+            )
         # TODO: check if request for data was sent, but data wasn't sent back
-        raise IngestError(f"Data for date {date} in area {area.name} is not in the database")
+        raise IngestError(
+            f"Data for date {date} in area {area.name} is not in the database"
+        )
 
 
 def inconsecutive(cur: psycopg.Cursor, area: Area, n: int, date: dt.date):
     cur.execute(f"SET TimeZone = '{area.tz}';")
     if n <= 0:
         raise ValueError(f"n must be positive, got {n}")
-    if n > (c := get_slot_count(area, date)):
+    if n > (c := get_date_slot_count(area, date)):
         raise ValueError(f"n must fit in one day ({c}), got {n}")
     query_area_date_exceptions(cur, area, date)
     return cur.execute(
@@ -92,7 +108,7 @@ def consecutive(cur: psycopg.Cursor, area: Area, n: int, date: dt.date):
     if n <= 0:
         raise ValueError(f"n must be positive, got {n}")
     cur.execute(f"SET TimeZone = '{area.tz}';")
-    if n > (c := get_slot_count(area, date)):
+    if n > (c := get_date_slot_count(area, date)):
         raise ValueError(f"n must be fit in one day ({c}), got {n}")
     query_area_date_exceptions(cur, area, date)
     return cur.execute(
@@ -152,11 +168,13 @@ def get_data(cur: psycopg.Cursor, area: Area, date: dt.date):
     cur.execute(f"SET TimeZone = '{area.tz}';")
     return pd.DataFrame(
         data=query_area_date(cur, area, date),
-        columns=["ts", "area", "price"],
+        columns=np.array(["ts", "area", "price"]),
     )
 
 
-def get_over_threshold(cur: psycopg.Cursor, area: Area, date: dt.date, threshold: float):
+def get_over_threshold(
+    cur: psycopg.Cursor, area: Area, date: dt.date, threshold: float
+):
     cur.execute(f"SET TimeZone = '{area.tz}';")
     query_area_date_exceptions(cur, area, date)
     return cur.execute(

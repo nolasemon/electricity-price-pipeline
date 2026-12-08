@@ -9,7 +9,13 @@ from entsoe.entsoe import EntsoePandasClient
 from entsoe.mappings import Area, lookup_area
 
 from src.analyze import should_be_published
-from src.common import DataNotAvailable, DataNotPublished, create_tables, fetch_day_ahead_prices
+from src.common import (
+    DataNotAvailable,
+    DataNotPublished,
+    create_tables,
+    fetch_day_ahead_prices,
+    BIDDING_TZ,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -43,10 +49,14 @@ def ingest(client: EntsoePandasClient, conninfo, areas: list[Area], date: dt.dat
                 logger.exception("Requested unavailable data %s %s", area.tz, date)
                 continue
             except DataNotPublished:
-                if should_be_published(area, date, dt.datetime.now()):
-                    logger.error("Requested data for %s %s still is not published", area.tz, date)
+                if should_be_published(date):
+                    logger.error(
+                        "Requested data for %s %s still is not published", area.tz, date
+                    )
                 else:
-                    logger.info("Requested data for %s %s still is not published", area.tz, date)
+                    logger.info(
+                        "Requested data for %s %s still is not published", area.tz, date
+                    )
                 continue
             conn.commit()
             logger.debug("Commited %s %s", area.name, date)
@@ -58,7 +68,7 @@ def ingest_tomorrow(client: EntsoePandasClient, conninfo, areas: list[Area]):
         conn.commit()
 
         for area in areas:
-            date = dt.datetime.now(ZoneInfo(area.tz)).date() + dt.timedelta(days=1)
+            date = dt.datetime.now(BIDDING_TZ).date() + dt.timedelta(days=1)
             logger.debug("Ingesting tommorow %s %s", area.name, date)
             try:
                 ingest_area(client, cur, area, date)
@@ -66,16 +76,22 @@ def ingest_tomorrow(client: EntsoePandasClient, conninfo, areas: list[Area]):
                 logger.exception("Requested unavailable data %s %s", area.tz, date)
                 continue
             except DataNotPublished:
-                if should_be_published(area, date, dt.datetime.now()):
-                    logger.error("Requested data for %s %s still is not published", area.tz, date)
+                if should_be_published(date):
+                    logger.error(
+                        "Requested data for %s %s still is not published", area.tz, date
+                    )
                 else:
-                    logger.info("Requested data for %s %s still is not published", area.tz, date)
+                    logger.info(
+                        "Requested data for %s %s still is not published", area.tz, date
+                    )
                 continue
             conn.commit()
-            logger.debug("Commited %s %s", area.name, date)
+            logger.info("Commited %s %s", area.name, date)
 
 
-def ingest_area(client: EntsoePandasClient, cur: psycopg.Cursor, area: Area, date: dt.date):
+def ingest_area(
+    client: EntsoePandasClient, cur: psycopg.Cursor, area: Area, date: dt.date
+):
     logger.debug("Fetching day ahead prices for %s %s", area.name, date)
     series = fetch_day_ahead_prices(client, area, date)
     logger.debug("Done")
@@ -98,7 +114,8 @@ def main():
     handler = logging.StreamHandler()
     handler.setFormatter(
         ColorFormatter(
-            "%(asctime)s %(levelcolor)s%(levelname)-8s%(reset)s %(name)s: %(message)s", datefmt="%Y-%m-%d %H:%M:%S%z"
+            "%(asctime)s %(levelcolor)s%(levelname)-8s%(reset)s %(name)s: %(message)s",
+            datefmt="%Y-%m-%d %H:%M:%S%z",
         )
     )
     logging.basicConfig(level=logging.DEBUG, handlers=[handler])
