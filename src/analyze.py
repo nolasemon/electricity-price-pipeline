@@ -4,6 +4,7 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 import numpy as np
 import psycopg
+from psycopg import sql
 from entsoe.mappings import Area
 
 from src.common import DataNotPublished, local_midnight, BIDDING_TZ
@@ -84,7 +85,7 @@ def query_area_date_exceptions(cur: psycopg.Cursor, area: Area, date: dt.date):
 
 
 def inconsecutive(cur: psycopg.Cursor, area: Area, n: int, date: dt.date):
-    cur.execute(f"SET TimeZone = '{area.tz}';")
+    cur.execute(sql.SQL("SET TimeZone = {}").format(sql.Literal(area.tz)))
     if n <= 0:
         raise ValueError(f"n must be positive, got {n}")
     if n > (c := get_date_slot_count(area, date)):
@@ -107,7 +108,7 @@ def inconsecutive(cur: psycopg.Cursor, area: Area, n: int, date: dt.date):
 def consecutive(cur: psycopg.Cursor, area: Area, n: int, date: dt.date):
     if n <= 0:
         raise ValueError(f"n must be positive, got {n}")
-    cur.execute(f"SET TimeZone = '{area.tz}';")
+    cur.execute(sql.SQL("SET TimeZone = {}").format(sql.Literal(area.tz)))
     if n > (c := get_date_slot_count(area, date)):
         raise ValueError(f"n must be fit in one day ({c}), got {n}")
     query_area_date_exceptions(cur, area, date)
@@ -131,7 +132,7 @@ def consecutive(cur: psycopg.Cursor, area: Area, n: int, date: dt.date):
 
 
 def consecutive_comparison(cur: psycopg.Cursor, area: Area, n: int, date: dt.date):
-    cur.execute(f"SET TimeZone = '{area.tz}';")
+    cur.execute(sql.SQL("SET TimeZone = {}").format(sql.Literal(area.tz)))
     query_area_date_exceptions(cur, area, date)
     result = consecutive(cur, area, n, date)
     end, *_ = result
@@ -149,7 +150,7 @@ def consecutive_comparison(cur: psycopg.Cursor, area: Area, n: int, date: dt.dat
 
 
 def compare(cur: psycopg.Cursor, area: Area, date: dt.date):
-    cur.execute(f"SET TimeZone = '{area.tz}';")
+    cur.execute(sql.SQL("SET TimeZone = {}").format(sql.Literal(area.tz)))
     query_area_date_exceptions(cur, area, date)
     result = cur.execute(
         """
@@ -165,7 +166,7 @@ def compare(cur: psycopg.Cursor, area: Area, date: dt.date):
 
 
 def get_data(cur: psycopg.Cursor, area: Area, date: dt.date):
-    cur.execute(f"SET TimeZone = '{area.tz}';")
+    cur.execute(sql.SQL("SET TimeZone = {}").format(sql.Literal(area.tz)))
     return pd.DataFrame(
         data=query_area_date(cur, area, date),
         columns=np.array(["ts", "area", "price"]),
@@ -175,7 +176,7 @@ def get_data(cur: psycopg.Cursor, area: Area, date: dt.date):
 def get_over_threshold(
     cur: psycopg.Cursor, area: Area, date: dt.date, threshold: float
 ):
-    cur.execute(f"SET TimeZone = '{area.tz}';")
+    cur.execute(sql.SQL("SET TimeZone = {}").format(sql.Literal(area.tz)))
     query_area_date_exceptions(cur, area, date)
     return cur.execute(
         """
