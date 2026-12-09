@@ -24,3 +24,7 @@ ignore = ["C408"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]
+
+[tool.ty.environment]
+python = ".venv"
+root = ["."]
