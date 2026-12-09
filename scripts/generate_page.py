@@ -9,13 +9,13 @@ from dotenv import load_dotenv
 from entsoe.mappings import Area
 from jinja2 import Environment, FileSystemLoader
 
-from analyze import compare, consecutive_comparison, get_data, get_over_threshold
+from src.analyze import compare, consecutive_comparison, get_data, get_over_threshold
 
 
 def main():
     load_dotenv()
 
-    conninfo = f"dbname=electricity user={os.environ['POSTGRES_USER']} password={os.environ['POSTGRES_PASSWORD']} host=localhost port=5432"
+    conninfo = f"dbname=electricity user={os.environ['POSTGRES_USER']} password={os.environ['POSTGRES_PASSWORD']} host={os.environ['POSTGRES_HOST']} port=5432"
 
     conn = psycopg.connect(conninfo=conninfo)
     cur = conn.cursor()

@@ -125,7 +125,7 @@ def main():
     logging.basicConfig(level=logging.DEBUG, handlers=[handler])
 
     client = EntsoePandasClient(api_key=os.environ["API_KEY"])
-    conninfo = f"dbname=electricity user={os.environ['POSTGRES_USER']} password={os.environ['POSTGRES_PASSWORD']} host=db port=5432"
+    conninfo = f"dbname=electricity user={os.environ['POSTGRES_USER']} password={os.environ['POSTGRES_PASSWORD']} host={os.environ['POSTGRES_HOST']} port=5432"
 
     # areas = list(Area)
     areas = [Area.SK]
