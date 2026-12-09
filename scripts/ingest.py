@@ -1,4 +1,5 @@
 import datetime as dt
+import pandas as pd
 import logging
 import os
 from zoneinfo import ZoneInfo
@@ -105,7 +106,10 @@ def ingest_area(
         DO UPDATE SET price = EXCLUDED.price
         WHERE EXCLUDED.price IS NOT NULL
                 """,
-        [(ts.isoformat(), area, p) for ts, p in series.items()],
+        [
+            (ts.isoformat(), area, p)
+            for ts, p in zip(pd.DatetimeIndex(series.index), series)
+        ],
     )
 
 
