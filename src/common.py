@@ -8,7 +8,24 @@ from entsoe.entsoe import EntsoePandasClient
 from entsoe.exceptions import NoMatchingDataError
 from entsoe.mappings import Area
 
-BIDDING_TZ = ZoneInfo("Europe/Brussels")
+BIDDING_AREA = Area.BE
+BIDDING_TZ = ZoneInfo(BIDDING_AREA.tz)
+
+LEVEL_COLORS = {
+    logging.DEBUG: "\033[36m",  # cyan
+    logging.INFO: "\033[32m",  # green
+    logging.WARNING: "\033[33m",  # yellow
+    logging.ERROR: "\033[31m",  # red
+    logging.CRITICAL: "\033[1;31m",  # bold red
+}
+RESET = "\033[0m"
+
+
+class ColorFormatter(logging.Formatter):
+    def format(self, record):
+        record.levelcolor = LEVEL_COLORS.get(record.levelno, "")
+        record.reset = RESET
+        return super().format(record)
 
 
 class DataNotPublished(Exception):
@@ -46,8 +63,8 @@ def fetch_tomorrow_day_ahead_prices(
 def fetch_day_ahead_prices(
     client: EntsoePandasClient, area: Area, date: dt.date
 ) -> pd.Series:
-    start = local_midnight(date, BIDDING_TZ)
-    start: pd.Timestamp = pd.to_datetime(start)
+    start_dt = local_midnight(date, BIDDING_TZ)
+    start: pd.Timestamp = pd.to_datetime(start_dt)
     end: pd.Timestamp = start + pd.DateOffset(days=1)
 
     try:
@@ -55,9 +72,7 @@ def fetch_day_ahead_prices(
     except NoMatchingDataError as e:
         # if date has already passed or begin and data still isn't there
         # one might suspect it won't be published
-        if dt.datetime.combine(date, dt.time(0), BIDDING_TZ) <= dt.datetime.now(
-            BIDDING_TZ
-        ):
+        if start_dt <= dt.datetime.now(BIDDING_TZ):
             raise DataNotAvailable(
                 f"Data for date {date} in area {area.name} is not available"
             ) from e

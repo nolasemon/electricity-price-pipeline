@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day-ahead electricity prices</title>
+<script src="https://cdn.plot.ly/plotly-2.35.2.min.js" charset="utf-8"></script>
+<style>
+  :root {
+    color-scheme: light;
+    --surface: #ffffff;
+    --text: #191919;
+    --text-2: #666666;
+    --rule: #e5e5e5;
+    --bar: #257de0;      /* series: prices */
+    --bar-hi: #008a17;   /* highlight: selected cheapest slots */
+    --warn-bg: #fff4d6;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --surface: #191919;
+      --text: #efefef;
+      --text-2: #9c9c9c;
+      --rule: #383838;
+      --bar: #338ced;
+      --bar-hi: #0aac23;
+      --warn-bg: #3a3220;
+    }
+  }
+  body { margin: 0; background: var(--surface); color: var(--text);
+         font: 16px/1.5 system-ui, sans-serif; }
+  main { max-width: 900px; margin: 0 auto; padding: 24px 16px 48px; }
+  h1 { font-size: 1.4rem; margin: 0 0 4px; }
+  .meta { color: var(--text-2); font-size: .875rem; margin: 0 0 20px; }
+  .controls { display: flex; flex-wrap: wrap; gap: 16px; align-items: center;
+              padding: 12px 0; border-bottom: 1px solid var(--rule); margin-bottom: 20px; }
+  label { font-size: .875rem; color: var(--text-2); }
+  select { font: inherit; margin-left: 6px; }
+  .banner { background: var(--warn-bg); padding: 8px 12px; border-radius: 4px; margin-bottom: 16px; }
+  .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+           gap: 16px; margin-bottom: 20px; }
+  .fact .k { color: var(--text-2); font-size: .875rem; }
+  .fact .v { font-size: 1.15rem; }
+  .key { color: var(--text-2); font-size: .875rem; }
+  .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px;
+            margin: 0 4px 0 12px; vertical-align: baseline; }
+  #chart { height: 380px; }
+  table { border-collapse: collapse; font-size: .875rem; }
+  td, th { padding: 2px 12px 2px 0; text-align: left; font-variant-numeric: tabular-nums; }
+  details { margin-top: 16px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Day-ahead electricity prices</h1>
+  <p class="meta" id="meta">Loading…</p>
+  <div id="banner"></div>
+
+  <div class="controls">
+    <label>Area <select id="area"></select></label>
+    <label>Duration <select id="n"></select></label>
+    <label>Cheapest
+      <select id="mode">
+        <option value="consecutive">in one block</option>
+        <option value="nonconsecutive">any slots</option>
+      </select>
+    </label>
+  </div>
+
+  <div id="content"></div>
+</main>
+
+<script>
+// The page only looks values up in the JSON; all analysis is precomputed in SQL.
+// Timestamps are ISO 8601 in the area's local time with offset, so the local
+// clock time is read straight from the string (no browser timezone involved).
+const src = new URLSearchParams(location.search).get("src") || "data/data.json";
+const $ = (id) => document.getElementById(id);
+const hhmm = (iso) => iso.slice(11, 16);
+const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+const fmt = (x, d = 2) => Number(x).toFixed(d);
+let DATA;
+
+fetch(src)
+  .then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); })
+  .then((data) => { DATA = data; init(); })
+  .catch((e) => { $("meta").textContent = `Could not load ${src} (${e.message}).`; });
+
+function init() {
+  $("meta").textContent = `Updated ${DATA.generated_at.replace("T", " ").slice(0, 16)}`;
+  if (DATA.example) $("banner").innerHTML = '<div class="banner">Example data, not real prices.</div>';
+  const areas = Object.keys(DATA.areas).sort();
+  $("area").innerHTML = areas.map((a) => `<option>${a}</option>`).join("");
+  const fromHash = location.hash.slice(1).toUpperCase();
+  if (areas.includes(fromHash)) $("area").value = fromHash;
+  $("area").onchange = () => { location.hash = $("area").value; fillN(); render(); };
+  $("n").onchange = render;
+  $("mode").onchange = render;
+  fillN();
+  render();
+}
+
+function fillN() {
+  const a = DATA.areas[$("area").value];
+  const keep = $("n").value;
+  const ns = a.cheapest ? Object.keys(a.cheapest).map(Number).sort((x, y) => x - y) : [];
+  $("n").innerHTML = ns.map((n) => `<option value="${n}">${n / 4} h</option>`).join("");
+  if (ns.includes(Number(keep))) $("n").value = keep;
+  $("n").disabled = $("mode").disabled = ns.length === 0;
+}
+
+function render() {
+  const code = $("area").value;
+  const a = DATA.areas[code];
+  if (a.status !== "ok") {
+    $("content").innerHTML = `<p>Prices for ${code} on ${a.date} are not in the database yet.</p>`;
+    return;
+  }
+
+  const c = a.cheapest[$("n").value];
+  const mode = $("mode").value;
+  const t = (iso) => Date.parse(iso);
+  const sel = c[mode];
+  let picked, what;
+  if (mode === "consecutive") {
+    const s = t(sel.start), e = t(sel.end);
+    picked = new Set(a.prices.ts.filter((ts) => t(ts) >= s && t(ts) < e));
+    what = `${hhmm(sel.start)}–${hhmm(sel.end)}`;
+  } else {
+    picked = new Set(sel.slots);
+    what = `${sel.slots.length} slots`;
+  }
+  const pickedText = `${what}, avg ${fmt(sel.avg_price)} ${a.unit}` +
+    `<br><span class="key">day average is ${fmt(sel.day_avg_over_avg)}× this</span>`;
+
+  const r = a.ratio_vs_7d_avg;
+  const vs7d = r == null ? "no 7-day history"
+    : `${fmt(Math.abs(r - 1) * 100, 0)}% ${r < 1 ? "cheaper" : "more expensive"} than the last 7 days`;
+  const hp = a.high_price.periods.length
+    ? a.high_price.periods.map((p) => `${hhmm(p.start)}–${hhmm(p.end)}`).join(", ")
+    : "none";
+
+  $("content").innerHTML = `
+    <div class="facts">
+      <div class="fact"><div class="k">${code}, ${a.date} (${a.tz})</div><div class="v">${vs7d}</div></div>
+      <div class="fact"><div class="k">Cheapest ${$("n").value / 4} h</div><div class="v">${pickedText}</div></div>
+      <div class="fact"><div class="k">Above ${a.high_price.threshold} ${a.unit}</div><div class="v">${hp}</div></div>
+    </div>
+    <div id="chart"></div>
+    <div class="key">
+      <span class="swatch" style="background:${css("--bar")}"></span>price
+      <span class="swatch" style="background:${css("--bar-hi")}"></span>cheapest ${$("n").value / 4} h
+      <span style="margin-left:12px">- - threshold</span>
+    </div>
+    <details><summary>Table</summary>
+      <table><tr><th>Time</th><th>${a.unit}</th></tr>
+      ${a.prices.ts.map((ts, i) => `<tr><td>${hhmm(ts)}</td><td>${fmt(a.prices.price[i])}</td></tr>`).join("")}
+      </table>
+    </details>`;
+
+  drawChart(a, picked);
+}
+
+function drawChart(a, picked) {
+  // x is the slot index, not the clock time: on DST days a local time repeats
+  // (or is skipped), so an index axis keeps 92/96/100 bars in order.
+  const idx = a.prices.ts.map((_, i) => i);
+  const tickvals = idx.filter((i) => a.prices.ts[i].slice(14, 16) === "00" && Number(a.prices.ts[i].slice(11, 13)) % 3 === 0);
+  const text = css("--text-2"), rule = css("--rule");
+  Plotly.newPlot("chart", [{
+    type: "bar",
+    x: idx,
+    y: a.prices.price,
+    marker: { color: a.prices.ts.map((ts) => picked.has(ts) ? css("--bar-hi") : css("--bar")) },
+    customdata: a.prices.ts.map(hhmm),
+    hovertemplate: `%{customdata}: %{y:.2f} ${a.unit}<extra></extra>`,
+  }], {
+    margin: { l: 48, r: 8, t: 8, b: 32 },
+    bargap: 0.15,
+    paper_bgcolor: "rgba(0,0,0,0)",
+    plot_bgcolor: "rgba(0,0,0,0)",
+    font: { color: text, family: "system-ui, sans-serif", size: 12 },
+    xaxis: { tickvals, ticktext: tickvals.map((i) => hhmm(a.prices.ts[i])), showgrid: false,
+             range: [-0.5, idx.length - 0.5], fixedrange: true },
+    yaxis: { title: { text: a.unit }, gridcolor: rule, zeroline: false, fixedrange: true },
+    shapes: [{ type: "line", xref: "paper", x0: 0, x1: 1, y0: a.high_price.threshold, y1: a.high_price.threshold,
+               line: { color: text, width: 1, dash: "dash" } }],
+    showlegend: false,
+  }, { displayModeBar: false, responsive: true });
+}
+</script>
+</body>
+</html>

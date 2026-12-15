@@ -15,26 +15,10 @@ from src.common import (
     DataNotPublished,
     create_tables,
     fetch_day_ahead_prices,
-    BIDDING_TZ,
+    BIDDING_TZ, ColorFormatter,
 )
 
 logger = logging.getLogger(__name__)
-
-LEVEL_COLORS = {
-    logging.DEBUG: "\033[36m",  # cyan
-    logging.INFO: "\033[32m",  # green
-    logging.WARNING: "\033[33m",  # yellow
-    logging.ERROR: "\033[31m",  # red
-    logging.CRITICAL: "\033[1;31m",  # bold red
-}
-RESET = "\033[0m"
-
-
-class ColorFormatter(logging.Formatter):
-    def format(self, record):
-        record.levelcolor = LEVEL_COLORS.get(record.levelno, "")
-        record.reset = RESET
-        return super().format(record)
 
 
 def ingest(client: EntsoePandasClient, conninfo, areas: list[Area], date: dt.date):
