@@ -15,3 +15,5 @@ static
 
 script.py
 test_datetime.py
+
+site/**/*.json

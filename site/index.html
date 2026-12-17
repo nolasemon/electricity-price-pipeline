@@ -75,7 +75,7 @@
 // The page only looks values up in the JSON; all analysis is precomputed in SQL.
 // Timestamps are ISO 8601 in the area's local time with offset, so the local
 // clock time is read straight from the string (no browser timezone involved).
-const src = new URLSearchParams(location.search).get("src") || "data/data.json";
+const src = "data.json";
 const $ = (id) => document.getElementById(id);
 const hhmm = (iso) => iso.slice(11, 16);
 const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
