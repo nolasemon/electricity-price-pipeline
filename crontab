@@ -1,1 +1,1 @@
-15 13-23 * * * uv run python -m scripts.ingest
+15 13-23 * * * uv run python -m scripts.ingest && sleep 1 && uv run python -m scripts.generate_stats > site/data.json && sleep 1 && ./publish.sh

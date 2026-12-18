@@ -26,5 +26,4 @@ ignore = ["C408"]
 pythonpath = ["src"]
 
 [tool.ty.environment]
-python = ".venv"
 root = ["."]
