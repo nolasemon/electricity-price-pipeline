@@ -1,15 +1,16 @@
-import requests
-from entsoe.mappings import Area
+import datetime as dt
 import os
-from src.common import create_tables, BIDDING_TZ
-from src.ingest import ingest
-import psycopg
-from dotenv import load_dotenv
-import pytest
 
 import numpy as np
 import pandas as pd
-import datetime as dt
+import psycopg
+import pytest
+import requests
+from dotenv import load_dotenv
+from entsoe.mappings import Area
+
+from src.common import BIDDING_TZ, create_tables
+from src.ingest import ingest
 
 
 @pytest.fixture(scope="module")

@@ -1,4 +1,3 @@
-from src.ingest import ingest_tomorrow
 import logging
 import os
 
@@ -7,11 +6,11 @@ from dotenv import load_dotenv
 from entsoe.entsoe import EntsoePandasClient
 from entsoe.mappings import Area
 
-from src.analyze import should_be_published
 from src.common import (
     ColorFormatter,
     create_tables,
 )
+from src.ingest import ingest_tomorrow
 
 
 def main():

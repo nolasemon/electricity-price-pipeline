@@ -1,33 +1,24 @@
-import time
-from typing import BinaryIO
-from entsoe.entsoe import EntsoePandasClient
+import datetime as dt
 import json
 import logging
-from logging import basicConfig
-from src.common import BIDDING_TZ, DataNotAvailable, DataNotPublished, ColorFormatter
-import traceback
-import datetime
 import os
+import traceback
 
 import pandas as pd
 import psycopg
 from dotenv import load_dotenv
 from entsoe.mappings import Area
-from jinja2 import Environment, FileSystemLoader
-import datetime as dt
-
-from .ingest import ingest_area
 
 from src.analyze import (
+    AnalyzeError,
     compare,
     consecutive_comparison,
     get_data,
     get_over_threshold,
-    inconsecutive,
     inconsecutive_comparison,
-    AnalyzeError,
     is_query_full,
 )
+from src.common import BIDDING_TZ, ColorFormatter, DataNotAvailable, DataNotPublished
 
 logger = logging.getLogger(__name__)
 
@@ -120,9 +111,11 @@ def main():
         # find furthest complete day
         today = dt.datetime.now(BIDDING_TZ).date()
         date = today + dt.timedelta(days=1)
-        while not is_query_full(cur, area, date) and today - date < dt.timedelta(days=1):
+        while not is_query_full(cur, area, date) and today - date < dt.timedelta(
+            days=1
+        ):
             date -= dt.timedelta(days=1)
-        
+
         if not is_query_full(cur, area, date):
             output["areas"][area.name] = {
                 "status": "missing",
@@ -130,7 +123,7 @@ def main():
             }
             continue
 
-        logger.debug("Chose %s for %s", date, area.tz)
+        logger.debug("Chose %s for %s", date, area.meaning)
 
         try:
             stats = area_date_stats(cur, area, date, threshold)
@@ -139,7 +132,7 @@ def main():
                 "date": date.isoformat(),
                 **stats,
             }
-        except (AnalyzeError, DataNotAvailable, DataNotPublished) as e:
+        except (AnalyzeError, DataNotAvailable, DataNotPublished):
             logger.exception("Exception occurrred while evaluating statistics")
             output["areas"][area.name] = {
                 "status": "missing",

@@ -1,5 +1,5 @@
-import logging
 import datetime as dt
+import logging
 from zoneinfo import ZoneInfo
 
 import pandas as pd
@@ -74,9 +74,9 @@ def fetch_day_ahead_prices(
         # one might suspect it won't be published
         if start_dt <= dt.datetime.now(BIDDING_TZ):
             raise DataNotAvailable(
-                f"Data for date {date} in area {area.name} is not available"
+                f"Data for date {date} in area {area.meaning} is not available"
             ) from e
         else:
             raise DataNotPublished(
-                f"Data for date {date} in area {area.name} wasn't published yet"
+                f"Data for date {date} in area {area.meaning} wasn't published yet"
             ) from e

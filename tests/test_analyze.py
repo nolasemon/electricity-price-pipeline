@@ -55,7 +55,9 @@ def populated(conn):
     )
     alpha = 2
     for area in AREAS:
-        prices = np.random.randint(1, MAX) + np.random.randn(index.shape[0]).cumsum() * alpha
+        prices = (
+            np.random.randint(1, MAX) + np.random.randn(index.shape[0]).cumsum() * alpha
+        )
         prices = np.where(prices < MIN, -prices, prices)
         prices = np.where(prices > MAX, 2 * MAX - prices, prices)
         prices = np.clip(prices, MIN, MAX)
@@ -98,7 +100,9 @@ def test_inconsecutive(populated, area, n, date):
 
 
 @pytest.mark.parametrize("area", AREAS)
-@pytest.mark.parametrize("n, date", [(100, dt.date(2026, 10, 25)), (92, dt.date(2026, 3, 29))])
+@pytest.mark.parametrize(
+    "n, date", [(100, dt.date(2026, 10, 25)), (92, dt.date(2026, 3, 29))]
+)
 def test_inconsecutive_dst(populated, area, n, date):
     entries = inconsecutive(populated.cursor(), area, n=n, date=date)
     df = pd.DataFrame(entries, columns=["ts", "area", "price", "row_number()"])
@@ -117,7 +121,9 @@ def test_inconsecutive_invalid_n(populated, area, n, date):
 
 
 @pytest.mark.parametrize("area", AREAS)
-@pytest.mark.parametrize("n, date", [(101, dt.date(2026, 10, 25)), (93, dt.date(2026, 3, 29))])
+@pytest.mark.parametrize(
+    "n, date", [(101, dt.date(2026, 10, 25)), (93, dt.date(2026, 3, 29))]
+)
 def test_inconsecutive_invalid_n_dst(populated, area, n, date):
     with pytest.raises(ValueError):
         inconsecutive(populated.cursor(), area, n=n, date=date)
@@ -127,7 +133,9 @@ def test_inconsecutive_invalid_n_dst(populated, area, n, date):
 @pytest.mark.parametrize("n", (12, 2, 45, 1))
 @pytest.mark.parametrize("date", (dt.date(2026, 7, 9),))
 def test_consecutive(populated, area, n, date):
-    ts, str_area, price, window_sum, rn = consecutive(populated.cursor(), area, n=n, date=date)
+    ts, str_area, _price, window_sum, _rn = consecutive(
+        populated.cursor(), area, n=n, date=date
+    )
     try:
         ts = pd.to_datetime(ts)
     except ValueError:
@@ -136,13 +144,19 @@ def test_consecutive(populated, area, n, date):
     start = np.argwhere(prices_simulated[area.name].index == ts)[0]
     assert len(start) == 1
     start = start[0]
-    assert float(window_sum) == pytest.approx(prices_simulated[area.name][start - (n - 1) : start + 1].sum())
+    assert float(window_sum) == pytest.approx(
+        prices_simulated[area.name][start - (n - 1) : start + 1].sum()
+    )
 
 
 @pytest.mark.parametrize("area", AREAS)
-@pytest.mark.parametrize("n, date", [(100, dt.date(2026, 10, 25)), (92, dt.date(2026, 3, 29))])
+@pytest.mark.parametrize(
+    "n, date", [(100, dt.date(2026, 10, 25)), (92, dt.date(2026, 3, 29))]
+)
 def test_consecutive_dst(populated, area, n, date):
-    ts, str_area, price, window_sum, rn = consecutive(populated.cursor(), area, n=n, date=date)
+    ts, str_area, _price, window_sum, _rn = consecutive(
+        populated.cursor(), area, n=n, date=date
+    )
     try:
         ts = pd.to_datetime(ts)
     except ValueError:
@@ -151,7 +165,9 @@ def test_consecutive_dst(populated, area, n, date):
     start = np.argwhere(prices_simulated[area.name].index == ts)[0]
     assert len(start) == 1
     start = start[0]
-    assert float(window_sum) == pytest.approx(prices_simulated[area.name][start - (n - 1) : start + 1].sum())
+    assert float(window_sum) == pytest.approx(
+        prices_simulated[area.name][start - (n - 1) : start + 1].sum()
+    )
 
 
 @pytest.mark.parametrize("area", AREAS)
@@ -163,7 +179,9 @@ def test_consecutive_invalid_n(populated, area, n, date):
 
 
 @pytest.mark.parametrize("area", AREAS)
-@pytest.mark.parametrize("n, date", [(101, dt.date(2026, 10, 25)), (93, dt.date(2026, 3, 29))])
+@pytest.mark.parametrize(
+    "n, date", [(101, dt.date(2026, 10, 25)), (93, dt.date(2026, 3, 29))]
+)
 def test_consecutive_invalid_n_dst(populated, area, n, date):
     with pytest.raises(ValueError):
         consecutive(populated.cursor(), area, n=n, date=date)

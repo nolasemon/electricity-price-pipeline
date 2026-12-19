@@ -1,14 +1,14 @@
-import logging
 import datetime as dt
+import logging
 from zoneinfo import ZoneInfo
 
-import pandas as pd
 import numpy as np
+import pandas as pd
 import psycopg
-from psycopg import sql
 from entsoe.mappings import Area
+from psycopg import sql
 
-from src.common import DataNotPublished, local_midnight, BIDDING_TZ, BIDDING_AREA
+from src.common import BIDDING_AREA, BIDDING_TZ, DataNotPublished, local_midnight
 
 SLOT_DURATION = 15 * 60
 
@@ -86,15 +86,15 @@ def query_area_date_exceptions(cur: psycopg.Cursor, area: Area, date: dt.date):
     if not is_query_full(cur, area, date):
         if not may_be_published(date):
             raise ValueError(
-                f"Data for date {date} in area {area.name} are not meant to be published yet"
+                f"Data for date {date} in area {area.meaning} are not meant to be published yet"
             )
         if not should_be_published(date):
             raise DataNotPublished(
-                f"Data for date {date} in area {area.name} might not be published yet"
+                f"Data for date {date} in area {area.meaning} might not be published yet"
             )
         # TODO: check if request for data was sent, but data wasn't sent back
         raise IngestError(
-            f"Data for date {date} in area {area.name} is not in the database"  # not fully
+            f"Data for date {date} in area {area.meaning} is not in the database"  # not fully
         )
 
 
@@ -200,7 +200,9 @@ def compare(cur: psycopg.Cursor, area: Area, date: dt.date):
     return result[0]
 
 
-def get_data(cur: psycopg.Cursor, area: Area, date: dt.date, tz: ZoneInfo | None = None):
+def get_data(
+    cur: psycopg.Cursor, area: Area, date: dt.date, tz: ZoneInfo | None = None
+):
     return pd.DataFrame(
         data=query_area_date(cur, area, date, tz),
         columns=np.array(["ts", "area", "price"]),
