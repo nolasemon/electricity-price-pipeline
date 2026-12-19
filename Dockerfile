@@ -1,5 +1,5 @@
 FROM ghcr.io/astral-sh/uv:python3.12-bookworm-slim
-RUN apt-get update && apt-get install -y libpq5 curl tzdata git
+RUN apt-get update && apt-get install -y libpq5 curl tzdata git jq
 # SUPERCRONIC START
 # Latest releases available at https://github.com/aptible/supercronic/releases
 ENV SUPERCRONIC_URL=https://github.com/aptible/supercronic/releases/download/v0.2.52/supercronic-linux-amd64 \
