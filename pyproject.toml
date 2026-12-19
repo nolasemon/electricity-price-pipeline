@@ -23,7 +23,7 @@ dependencies = [
 ignore = ["C408"]
 
 [tool.pytest.ini_options]
-pythonpath = ["src"]
+pythonpath = ["."]
 
 [tool.ty.environment]
 root = ["."]
