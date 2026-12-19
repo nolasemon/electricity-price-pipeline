@@ -15,6 +15,8 @@
     --bar: #257de0;      /* series: prices */
     --bar-hi: #008a17;   /* highlight: selected cheapest slots */
     --warn-bg: #fff4d6;
+    --up: #c62828;       /* price up vs 7 days */
+    --down: #008a17;     /* price down vs 7 days */
   }
   @media (prefers-color-scheme: dark) {
     :root {
@@ -26,6 +28,8 @@
       --bar: #338ced;
       --bar-hi: #0aac23;
       --warn-bg: #3a3220;
+      --up: #ef6b6b;
+      --down: #0aac23;
     }
   }
   body { margin: 0; background: var(--surface); color: var(--text);
@@ -49,6 +53,11 @@
   table { border-collapse: collapse; font-size: .875rem; }
   td, th { padding: 2px 12px 2px 0; text-align: left; font-variant-numeric: tabular-nums; }
   details { margin-top: 16px; }
+  .up { color: var(--up); font-weight: 600; }
+  .down { color: var(--down); font-weight: 600; }
+  footer { margin-top: 40px; padding-top: 12px; border-top: 1px solid var(--rule);
+           color: var(--text-2); font-size: .875rem; }
+  footer a { color: inherit; }
 </style>
 </head>
 <body>
@@ -69,6 +78,13 @@
   </div>
 
   <div id="content"></div>
+
+  <footer>
+    Data: day-ahead prices from the
+    <a href="https://transparency.entsoe.eu/">ENTSO-E Transparency Platform</a>.
+    · <a href="https://github.com/nolasemon/electricity-price-pipeline">Source code</a>
+    · Contact: <a href="mailto:rcv5anx7@anonaddy.me">email</a>
+  </footer>
 </main>
 
 <script>
@@ -90,8 +106,23 @@ fetch(src)
 function init() {
   $("meta").textContent = `Updated ${DATA.generated_at.replace("T", " ").slice(0, 16)}`;
   if (DATA.example) $("banner").innerHTML = '<div class="banner">Example data, not real prices.</div>';
-  const areas = Object.keys(DATA.areas).sort();
-  $("area").innerHTML = areas.map((a) => `<option>${a}</option>`).join("");
+  // Only areas with a complete day; grouped by country (code prefix: IT_CSUD -> IT).
+  const areas = Object.keys(DATA.areas).filter((a) => DATA.areas[a].status === "ok").sort();
+  if (areas.length === 0) {
+    $("content").innerHTML = "<p>No prices in the database yet.</p>";
+    return;
+  }
+  const country = (code) => {
+    const cc = code.split("_")[0];
+    try { return new Intl.DisplayNames(["en"], { type: "region" }).of(cc) || cc; }
+    catch { return cc; }
+  };
+  const groups = {};
+  for (const a of areas) (groups[country(a)] ??= []).push(a);
+  $("area").innerHTML = Object.keys(groups).sort().map((g) =>
+    `<optgroup label="${g}">` +
+    groups[g].map((a) => `<option value="${a}">${a} · ${DATA.areas[a].date}</option>`).join("") +
+    "</optgroup>").join("");
   const fromHash = location.hash.slice(1).toUpperCase();
   if (areas.includes(fromHash)) $("area").value = fromHash;
   $("area").onchange = () => { location.hash = $("area").value; fillN(); render(); };
@@ -131,12 +162,21 @@ function render() {
     picked = new Set(sel.slots);
     what = `${sel.slots.length} slots`;
   }
+  // r = this price / reference price, shown as a colored ↑/↓ percent change.
+  const change = (r, than) =>
+    `<span class="${r < 1 ? "down" : "up"}">${r < 1 ? "↓" : "↑"} ${fmt(Math.abs(r - 1) * 100, 0)}%</span> ` +
+    `${r < 1 ? "cheaper" : "more expensive"} than ${than}`;
+
+  // day_avg_over_avg is day average / selection average, so invert it. With zero
+  // or negative averages a percent is meaningless: fall back to the raw ratio.
+  const f = sel.day_avg_over_avg;
+  const vsDay = f > 0 && isFinite(f) ? change(1 / f, "the day average")
+    : `day average is ${fmt(f)}× this`;
   const pickedText = `${what}, avg ${fmt(sel.avg_price)} ${a.unit}` +
-    `<br><span class="key">day average is ${fmt(sel.day_avg_over_avg)}× this</span>`;
+    `<br><span class="key">${vsDay}</span>`;
 
   const r = a.ratio_vs_7d_avg;
-  const vs7d = r == null ? "no 7-day history"
-    : `${fmt(Math.abs(r - 1) * 100, 0)}% ${r < 1 ? "cheaper" : "more expensive"} than the last 7 days`;
+  const vs7d = r == null ? "no 7-day history" : change(r, "the last 7 days");
   const hp = a.high_price.periods.length
     ? a.high_price.periods.map((p) => `${hhmm(p.start)}–${hhmm(p.end)}`).join(", ")
     : "none";
@@ -163,25 +203,35 @@ function render() {
 }
 
 function drawChart(a, picked) {
-  // x is the slot index, not the clock time: on DST days a local time repeats
-  // (or is skipped), so an index axis keeps 92/96/100 bars in order.
+  // x is a category per slot, labelled with the local clock time so the hover
+  // label always shows the time. On the DST autumn day a local time repeats;
+  // a zero-width space keeps the repeated label a separate category (and bar).
   const idx = a.prices.ts.map((_, i) => i);
+  const seen = new Set();
+  const cats = a.prices.ts.map((ts) => {
+    let label = hhmm(ts);
+    while (seen.has(label)) label += "\u200b";
+    seen.add(label);
+    return label;
+  });
   const tickvals = idx.filter((i) => a.prices.ts[i].slice(14, 16) === "00" && Number(a.prices.ts[i].slice(11, 13)) % 3 === 0);
   const text = css("--text-2"), rule = css("--rule");
   Plotly.newPlot("chart", [{
     type: "bar",
-    x: idx,
+    x: cats,
     y: a.prices.price,
     marker: { color: a.prices.ts.map((ts) => picked.has(ts) ? css("--bar-hi") : css("--bar")) },
     customdata: a.prices.ts.map(hhmm),
     hovertemplate: `%{customdata}: %{y:.2f} ${a.unit}<extra></extra>`,
   }], {
     margin: { l: 48, r: 8, t: 8, b: 32 },
+    hovermode: "x",  // hover anywhere in a slot's column, not only on the bar itself
     bargap: 0.15,
     paper_bgcolor: "rgba(0,0,0,0)",
     plot_bgcolor: "rgba(0,0,0,0)",
     font: { color: text, family: "system-ui, sans-serif", size: 12 },
-    xaxis: { tickvals, ticktext: tickvals.map((i) => hhmm(a.prices.ts[i])), showgrid: false,
+    xaxis: { type: "category", tickvals: tickvals.map((i) => cats[i]),
+             ticktext: tickvals.map((i) => hhmm(a.prices.ts[i])), showgrid: false,
              range: [-0.5, idx.length - 0.5], fixedrange: true },
     yaxis: { title: { text: a.unit }, gridcolor: rule, zeroline: false, fixedrange: true },
     shapes: [{ type: "line", xref: "paper", x0: 0, x1: 1, y0: a.high_price.threshold, y1: a.high_price.threshold,
