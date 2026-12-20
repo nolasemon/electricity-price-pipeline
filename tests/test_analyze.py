@@ -9,10 +9,9 @@ from dotenv import load_dotenv
 from entsoe.mappings import Area
 
 from src.analyze import (
-    compare,
-    consecutive,
-    consecutive_comparison,
-    inconsecutive,
+    avg_over_days,
+    cheapest_consecutive_slots,
+    cheapest_inconsecutive_slots,
     may_be_published,
     should_be_published,
 )
@@ -134,7 +133,7 @@ def test_populated(populated):
 @pytest.mark.parametrize("n", (12, 2, 45, 1, 96))
 @pytest.mark.parametrize("date", (dt.date(2026, 7, 9),))
 def test_inconsecutive(populated, area, n, date):
-    entries = inconsecutive(populated.cursor(), area, n=n, date=date)
+    entries = cheapest_inconsecutive_slots(populated.cursor(), area, n=n, date=date)
     df = pd.DataFrame(entries, columns=["ts", "area", "price", "row_number()"])
     df["ts"] = pd.to_datetime(df["ts"])
     assert (df["area"] == area.name).all()
@@ -147,7 +146,7 @@ def test_inconsecutive(populated, area, n, date):
     "n, date", [(100, dt.date(2026, 10, 25)), (92, dt.date(2026, 3, 29))]
 )
 def test_inconsecutive_dst(populated, area, n, date):
-    entries = inconsecutive(populated.cursor(), area, n=n, date=date)
+    entries = cheapest_inconsecutive_slots(populated.cursor(), area, n=n, date=date)
     df = pd.DataFrame(entries, columns=["ts", "area", "price", "row_number()"])
     df["ts"] = pd.to_datetime(df["ts"])
     assert (df["area"] == area.name).all()
@@ -160,7 +159,7 @@ def test_inconsecutive_dst(populated, area, n, date):
 @pytest.mark.parametrize("date", (dt.date(2026, 7, 9),))
 def test_inconsecutive_invalid_n(populated, area, n, date):
     with pytest.raises(ValueError):
-        inconsecutive(populated.cursor(), area, n=n, date=date)
+        cheapest_inconsecutive_slots(populated.cursor(), area, n=n, date=date)
 
 
 @pytest.mark.parametrize("area", AREAS)
@@ -169,7 +168,7 @@ def test_inconsecutive_invalid_n(populated, area, n, date):
 )
 def test_inconsecutive_invalid_n_dst(populated, area, n, date):
     with pytest.raises(ValueError):
-        inconsecutive(populated.cursor(), area, n=n, date=date)
+        cheapest_inconsecutive_slots(populated.cursor(), area, n=n, date=date)
 
 
 def consecutive_algo(xs, n):
@@ -225,16 +224,15 @@ def test_consecutive_algo(xs, n, ans):
 # @pytest.mark.parametrize("n", (12, 2, 45, 1))
 @pytest.mark.parametrize("date", (dt.date(2026, 7, 9),))
 def test_consecutive(populated, area, n, date):
-    ts, str_area, _price, window_sum, _rn = consecutive(
+    ts, window_sum, _rn = cheapest_consecutive_slots(
         populated.cursor(), area, n=n, date=date
     )
     try:
         ts = pd.to_datetime(ts)
     except ValueError:
         assert False, "ts is not in time format"
-    assert str_area == area.name
     end = np.argwhere(prices_simulated[area.name].index == ts)[0][0]
-    assert float(window_sum) == pytest.approx(
+    assert window_sum == pytest.approx(
         prices_simulated[area.name][end - (n - 1) : end + 1].sum()
     )
 
@@ -257,19 +255,36 @@ def test_consecutive(populated, area, n, date):
 @pytest.mark.parametrize("area", AREAS)
 @pytest.mark.parametrize("n", (12, 2, 45, 1))
 @pytest.mark.parametrize("date", (dt.date(2026, 7, 9),))
-def test_consecutive_comparison(populated, area, n, date):
-    _win_end, factor, avg_cheap = consecutive_comparison(
+def test_consecutive_avg(populated, area, n, date):
+    _ts, window_sum, _rn = cheapest_consecutive_slots(
         populated.cursor(), area, n=n, date=date
     )
+    avg_cheap = window_sum / n
 
     date_mask = prices_simulated[area.name].index.date == date
     offset = np.argwhere(date_mask)[0][0]
     win_end_true = offset + consecutive_algo(prices_simulated[area.name][date_mask], n)
-    avg_cheap_true = prices_simulated[area.name][win_end_true - (n - 1) : win_end_true + 1].mean()
-    avg_day_true = prices_simulated[area.name][date_mask].mean()
+    avg_cheap_true = prices_simulated[area.name][
+        win_end_true - (n - 1) : win_end_true + 1
+    ].mean()
+    # avg_day_true = prices_simulated[area.name][date_mask].mean()
 
-    assert float(avg_cheap) == pytest.approx(avg_cheap_true)
-    assert float(factor) == pytest.approx(avg_day_true / avg_cheap_true)
+    assert avg_cheap == pytest.approx(avg_cheap_true)
+    # assert avg1d == pytest.approx(avg_day_true)
+
+
+@pytest.mark.parametrize("area", AREAS)
+@pytest.mark.parametrize("date", (dt.date(2026, 7, 9),))
+@pytest.mark.parametrize("n", (1, 7, 31))
+def test_avg_over_days(populated, area, date, n):
+    avg_over = avg_over_days(populated.cursor(), area, date, n)
+    series = prices_simulated[area.name]
+
+    days_mask = (series.index >= local_midnight(date - dt.timedelta(days=n - 1))) & (
+        series.index < local_midnight(date + dt.timedelta(days=1))
+    )
+    avg_over_true = series[days_mask].mean()
+    assert avg_over == pytest.approx(avg_over_true)
 
 
 @pytest.mark.parametrize("area", AREAS)
@@ -277,14 +292,13 @@ def test_consecutive_comparison(populated, area, n, date):
     "n, date", [(100, dt.date(2026, 10, 25)), (92, dt.date(2026, 3, 29))]
 )
 def test_consecutive_dst(populated, area, n, date):
-    ts, str_area, _price, window_sum, _rn = consecutive(
+    ts, window_sum, _rn = cheapest_consecutive_slots(
         populated.cursor(), area, n=n, date=date
     )
     try:
         ts = pd.to_datetime(ts)
     except ValueError:
         assert False, "ts is not in time format"
-    assert str_area == area.name
     start = np.argwhere(prices_simulated[area.name].index == ts)[0]
     assert len(start) == 1
     start = start[0]
@@ -298,7 +312,7 @@ def test_consecutive_dst(populated, area, n, date):
 @pytest.mark.parametrize("date", (dt.date(2026, 7, 9),))
 def test_consecutive_invalid_n(populated, area, n, date):
     with pytest.raises(ValueError):
-        consecutive(populated.cursor(), area, n=n, date=date)
+        cheapest_consecutive_slots(populated.cursor(), area, n=n, date=date)
 
 
 @pytest.mark.parametrize("area", AREAS)
@@ -307,20 +321,4 @@ def test_consecutive_invalid_n(populated, area, n, date):
 )
 def test_consecutive_invalid_n_dst(populated, area, n, date):
     with pytest.raises(ValueError):
-        consecutive(populated.cursor(), area, n=n, date=date)
-
-
-@pytest.mark.parametrize("area", AREAS)
-@pytest.mark.parametrize("date", (dt.date(2026, 7, 9),))
-def test_compare(populated, area: Area, date: dt.date):
-    factor = compare(populated.cursor(), area, date=date)
-    series = prices_simulated[area.name]
-    today_mask = (series.index >= local_midnight(date)) & (
-        series.index < local_midnight(date + dt.timedelta(days=1))
-    )
-    week_mask = (series.index < local_midnight(date)) & (
-        series.index >= local_midnight(date - dt.timedelta(days=7))
-    )
-
-    expected = series[today_mask].mean() / series[week_mask].mean()
-    assert float(factor) == pytest.approx(expected)
+        cheapest_consecutive_slots(populated.cursor(), area, n=n, date=date)

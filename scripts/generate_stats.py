@@ -11,11 +11,13 @@ from entsoe.mappings import Area
 
 from src.analyze import (
     AnalyzeError,
-    compare,
-    consecutive_comparison,
+    IngestError,
+    avg_over_days,
+    cheapest_consecutive_slots,
+    cheapest_inconsecutive_avg,
+    cheapest_inconsecutive_slots,
     get_data,
     get_over_threshold,
-    inconsecutive_comparison,
     is_query_full,
 )
 from src.common import BIDDING_TZ, ColorFormatter, DataNotAvailable, DataNotPublished
@@ -24,7 +26,8 @@ logger = logging.getLogger(__name__)
 
 
 def area_date_stats(cur, area, date, threshold):
-    factor_vs7d = compare(cur, area, date)
+    date_avg = avg_over_days(cur, area, date, 1)
+    last_7d_avg = avg_over_days(cur, area, date - dt.timedelta(days=1), n=7)
     high_price_periods = get_over_threshold(cur, area, date, threshold)
     data = get_data(cur, area, date, BIDDING_TZ)
     logger.debug("rows %s", len(data))
@@ -39,7 +42,8 @@ def area_date_stats(cur, area, date, threshold):
     high_price_periods["max"] = high_price_periods["max"] + pd.Timedelta(minutes=15)
 
     result = {
-        "ratio_vs_7d_avg": float(factor_vs7d),
+        "date_avg": date_avg,
+        "last_7d_avg": last_7d_avg,
         "tz": area.tz,
         "unit": "EUR/MWh",
         "cheapest": dict(),
@@ -57,24 +61,24 @@ def area_date_stats(cur, area, date, threshold):
     }
 
     for n in range(4, 92, 4):
-        end, factor1, avg_price1 = consecutive_comparison(cur, area, n, date)
+        end, window_sum, *_ = cheapest_consecutive_slots(cur, area, n, date)
+        avg_price1 = window_sum / n
         end = pd.Timestamp(end) + pd.Timedelta(minutes=15)
         end = end.tz_convert(area.tz)
         start = end - pd.Timedelta(minutes=n * 15)
 
-        slots, avg_price2, factor2 = inconsecutive_comparison(cur, area, n, date)
+        slots = cheapest_inconsecutive_slots(cur, area, n, date)
+        avg_price2 = cheapest_inconsecutive_avg(slots)
 
         result["cheapest"][str(n)] = {
             "consecutive": {
                 "start": start.isoformat(),
                 "end": end.isoformat(),
                 "avg_price": float(avg_price1),
-                "day_avg_over_avg": float(factor1),
             },
             "nonconsecutive": {
-                "slots": [s.isoformat() for s in slots],
+                "slots": [s.isoformat() for s, _, _, _ in slots],
                 "avg_price": float(avg_price2),
-                "day_avg_over_avg": float(factor2),
             },
         }
     return result
@@ -132,7 +136,7 @@ def main():
                 "date": date.isoformat(),
                 **stats,
             }
-        except (AnalyzeError, DataNotAvailable, DataNotPublished):
+        except (AnalyzeError, DataNotAvailable, DataNotPublished, IngestError):
             logger.exception("Exception occurrred while evaluating statistics")
             output["areas"][area.name] = {
                 "status": "missing",

@@ -167,16 +167,20 @@ function render() {
     `<span class="${r < 1 ? "down" : "up"}">${r < 1 ? "↓" : "↑"} ${fmt(Math.abs(r - 1) * 100, 0)}%</span> ` +
     `${r < 1 ? "cheaper" : "more expensive"} than ${than}`;
 
-  // day_avg_over_avg is day average / selection average, so invert it. With zero
-  // or negative averages a percent is meaningless: fall back to the raw ratio.
-  const f = sel.day_avg_over_avg;
-  const vsDay = f > 0 && isFinite(f) ? change(1 / f, "the day average")
-    : `day average is ${fmt(f)}× this`;
+  // A price colored by its sign: below zero "down", above zero "up".
+  const signed = (v) =>
+    `<span class="${v < 0 ? "down" : v > 0 ? "up" : ""}">${fmt(v)} ${a.unit}</span>`;
+  // Percent change only when both averages are positive; otherwise a ratio means
+  // nothing, so show both raw prices instead.
+  const versus = (x, ref, than) =>
+    x > 0 && ref > 0 ? change(x / ref, than) : `${signed(x)} vs ${signed(ref)} ${than}`;
+
+  const vsDay = versus(sel.avg_price, a.date_avg, "the day average");
   const pickedText = `${what}, avg ${fmt(sel.avg_price)} ${a.unit}` +
     `<br><span class="key">${vsDay}</span>`;
 
-  const r = a.ratio_vs_7d_avg;
-  const vs7d = r == null ? "no 7-day history" : change(r, "the last 7 days");
+  const vs7d = a.last_7d_avg == null ? "no 7-day history"
+    : versus(a.date_avg, a.last_7d_avg, "the last 7 days");
   const hp = a.high_price.periods.length
     ? a.high_price.periods.map((p) => `${hhmm(p.start)}–${hhmm(p.end)}`).join(", ")
     : "none";

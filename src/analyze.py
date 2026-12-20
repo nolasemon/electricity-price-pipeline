@@ -1,4 +1,5 @@
 import datetime as dt
+import decimal
 import logging
 from zoneinfo import ZoneInfo
 
@@ -100,7 +101,9 @@ def query_area_date_exceptions(cur: psycopg.Cursor, area: Area, date: dt.date):
         )
 
 
-def inconsecutive(cur: psycopg.Cursor, area: Area, n: int, date: dt.date):
+def cheapest_inconsecutive_slots(
+    cur: psycopg.Cursor, area: Area, n: int, date: dt.date
+) -> list[tuple[dt.datetime, str, decimal.Decimal, int]]:
     query_area_date_exceptions(cur, area, date)
     if n <= 0:
         raise ValueError(f"n must be positive, got {n}")
@@ -127,38 +130,47 @@ def inconsecutive(cur: psycopg.Cursor, area: Area, n: int, date: dt.date):
     ).fetchall()
 
 
-def inconsecutive_comparison(cur: psycopg.Cursor, area: Area, n: int, date: dt.date):
-    query_area_date_exceptions(cur, area, date)
-    entries = inconsecutive(cur, area, n, date)
-    df = pd.DataFrame(entries, columns=["ts", "area", "price", "row_number()"])
+def cheapest_inconsecutive_avg(
+    slots: list[tuple[dt.datetime, str, decimal.Decimal, int]],
+) -> float:
+    df = pd.DataFrame(slots, columns=["ts", "area", "price", "row_number()"])
+    return df["price"].mean()
+
+
+def avg_over_days(cur: psycopg.Cursor, area: Area, date: dt.date, n: int):
+    """Returns average price in given area over n days ending on date"""
+    scope = dict(
+        area=area.name,
+        n=n,
+        start=local_midnight(date - dt.timedelta(days=n - 1)),
+        end=local_midnight(date + dt.timedelta(days=1)),
+    )
     avg_1d = cur.execute(
         """
         SELECT AVG(price) as price
         FROM prices
         WHERE area = %(area)s AND %(start)s <= ts AND ts < %(end)s
         """,
-        dict(
-            area=area.name,
-            start=local_midnight(date),
-            end=local_midnight(date + dt.timedelta(days=1)),
-        ),
+        scope,
     ).fetchone()
-    if avg_1d is None or len(avg_1d) < 1:
+    if avg_1d is None:
         raise AnalyzeError("Faulty query")
-    slots = df["ts"].tolist()
-    avg_price = df["price"].mean()
-    day_avg_over_avg = float(avg_1d[0]) / max(0.0001, avg_price)
-    return slots, avg_price, day_avg_over_avg
+    if avg_1d[0] is None:
+        return 0
+    return float(avg_1d[0])
 
 
-def consecutive(cur: psycopg.Cursor, area: Area, n: int, date: dt.date):
+def cheapest_consecutive_slots(
+    cur: psycopg.Cursor, area: Area, n: int, date: dt.date
+) -> tuple[dt.datetime, float, int]:
+    """Returns last timestamp of window of n slots with lowest sum in given date"""
     query_area_date_exceptions(cur, area, date)
     if n <= 0:
         raise ValueError(f"n must be positive, got {n}")
     rows = query_area_date(cur, area, date)
     if n > len(rows):
         raise ValueError(f"n must fit in one day ({len(rows)}), got {n}")
-    return cur.execute(
+    result = cur.execute(
         """
         WITH cte AS (
             SELECT ts, area, price, SUM(price) OVER (
@@ -168,7 +180,7 @@ def consecutive(cur: psycopg.Cursor, area: Area, n: int, date: dt.date):
             FROM prices
             WHERE area = %(area)s AND %(start)s <= ts AND ts < %(end)s
         )
-        SELECT ts, area, price, window_sum, rn
+        SELECT ts, window_sum, rn
         FROM cte
         WHERE rn >= %(n)s
         ORDER BY window_sum
@@ -181,50 +193,30 @@ def consecutive(cur: psycopg.Cursor, area: Area, n: int, date: dt.date):
             end=local_midnight(date + dt.timedelta(days=1)),
         ),
     ).fetchone()
+    if result is None:
+        raise AnalyzeError("Faulty query")
+    ts, window_sum, rn = result
+    return ts, float(window_sum), rn
 
 
-def consecutive_comparison(cur: psycopg.Cursor, area: Area, n: int, date: dt.date):
-    query_area_date_exceptions(cur, area, date)
-    result = consecutive(cur, area, n, date)
-    win_end, *_ = result
-    factor = cur.execute(
+def cheapest_consecutive_avg(
+    cur: psycopg.Cursor, area: Area, n: int, win_end: dt.datetime
+):
+    result = cur.execute(
         """
-        SELECT avg1d.price / CASE WHEN cheapest.price > 0 THEN cheapest.price ELSE 0.001 END, avg1d.price, cheapest.price
-        FROM (SELECT AVG(price) as price FROM prices WHERE area = %(area)s AND %(start)s <= ts AND ts < %(end)s) avg1d,
-            (SELECT AVG(price) as price FROM prices WHERE area = %(area)s AND %(win_start)s <= ts AND ts < %(win_end)s) cheapest
+        SELECT AVG(price) as price
+        FROM prices
+        WHERE area = %(area)s AND %(win_start)s <= ts AND ts < %(win_end)s
         """,
         dict(
             area=area.name,
-            start=local_midnight(date),
-            end=local_midnight(date + dt.timedelta(days=1)),
             win_start=win_end - dt.timedelta(minutes=(n - 1) * 15),
             win_end=win_end + dt.timedelta(minutes=15),
         ),
     ).fetchone()
-    if factor is None or len(factor) < 1:
+    if result is None:
         raise AnalyzeError("Faulty query")
-    return win_end, factor[0], factor[2]
-
-
-def compare(cur: psycopg.Cursor, area: Area, date: dt.date):
-    query_area_date_exceptions(cur, area, date)
-    result = cur.execute(
-        """
-        SELECT avg1d.price / CASE WHEN avg7d.price > 0 THEN avg7d.price ELSE 0.001 END
-        FROM (SELECT AVG(price) as price FROM prices WHERE area = %(area)s AND %(start)s <= ts AND ts < %(end)s) avg1d,
-            (SELECT AVG(price) as price FROM prices WHERE area = %(area)s AND %(d7_start)s <= ts AND ts < %(d7_end)s) avg7d
-        """,
-        dict(
-            area=area.name,
-            start=local_midnight(date),
-            end=local_midnight(date + dt.timedelta(days=1)),
-            d7_start=local_midnight(date) - dt.timedelta(days=7),
-            d7_end=local_midnight(date),
-        ),
-    ).fetchone()
-    if result is None or len(result) < 1:
-        raise AnalyzeError("Faulty query")
-    return result[0]
+    return float(result[0])
 
 
 def get_data(
