@@ -6,7 +6,6 @@ import numpy as np
 import pandas as pd
 import psycopg
 from entsoe.mappings import Area
-from psycopg import sql
 
 from src.common import BIDDING_AREA, BIDDING_TZ, DataNotPublished, local_midnight
 
@@ -34,16 +33,17 @@ def get_date_slot_count(area: Area, date: dt.date):
 def query_area_date(
     cur: psycopg.Cursor, area: Area, date: dt.date, tz: ZoneInfo | None = None
 ):
-    if tz is None:
-        tz = ZoneInfo(area.tz)
-    cur.execute(sql.SQL("SET TimeZone = {}").format(sql.Literal(str(tz))))
     return cur.execute(
         """
         SELECT ts, area, price
         FROM prices
-        WHERE area = %(area)s AND %(date)s::date + INTERVAL '1 day' > ts AND ts >= %(date)s::date
+        WHERE area = %(area)s AND %(start)s <= ts AND ts < %(end)s
     """,
-        dict(area=area.name, date=date.isoformat()),
+        dict(
+            area=area.name,
+            start=local_midnight(date),
+            end=local_midnight(date + dt.timedelta(days=1)),
+        ),
     ).fetchall()
 
 
@@ -58,14 +58,15 @@ def is_query_full(cur: psycopg.Cursor, area: Area, date: dt.date):
     return len(rows) >= slots
 
 
-def may_be_published(on: dt.date, now: dt.datetime | None = None):
+def may_be_published(date: dt.date, now: dt.datetime | None = None):
     if now is None:
         local_now = dt.datetime.now(BIDDING_TZ)
     else:
         local_now = now.astimezone(BIDDING_TZ)
-    return (on <= local_now.date()) or (
-        on <= local_now.date() + dt.timedelta(days=1)
-        and local_now.time() >= dt.time(12, 55)
+    return local_now >= dt.datetime.combine(
+        date - dt.timedelta(days=1),
+        dt.time(12, 55),
+        BIDDING_TZ,
     )
 
 
@@ -76,9 +77,10 @@ def should_be_published(date: dt.date, now: dt.datetime | None = None):
         local_now = dt.datetime.now(BIDDING_TZ)
     else:
         local_now = now.astimezone(BIDDING_TZ)
-    return (date <= local_now.date()) or (
-        date <= local_now.date() + dt.timedelta(days=1)
-        and local_now.time() >= dt.time(14, 20)
+    return local_now >= dt.datetime.combine(
+        date - dt.timedelta(days=1),
+        dt.time(14, 20),
+        BIDDING_TZ,
     )
 
 
@@ -99,7 +101,6 @@ def query_area_date_exceptions(cur: psycopg.Cursor, area: Area, date: dt.date):
 
 
 def inconsecutive(cur: psycopg.Cursor, area: Area, n: int, date: dt.date):
-    cur.execute(sql.SQL("SET TimeZone = {}").format(sql.Literal(area.tz)))
     query_area_date_exceptions(cur, area, date)
     if n <= 0:
         raise ValueError(f"n must be positive, got {n}")
@@ -109,27 +110,38 @@ def inconsecutive(cur: psycopg.Cursor, area: Area, n: int, date: dt.date):
     return cur.execute(
         """
         WITH cte AS (
-            SELECT *, row_number() OVER (ORDER BY price ASC) AS rn
+            SELECT ts, area, price, row_number() OVER (ORDER BY price ASC) AS rn
             FROM prices
-            WHERE area = %(area)s AND (%(date)s::date + INTERVAL '1 day') > ts AND ts >= %(date)s::date)
-        SELECT *
+            WHERE area = %(area)s AND %(start)s <= ts AND ts < %(end)s
+        )
+        SELECT ts, area, price, rn
         FROM cte
         WHERE area = %(area)s AND rn <= %(n)s
         """,
-        dict(area=area._name_, n=n, date=date.isoformat()),
+        dict(
+            n=n,
+            area=area.name,
+            start=local_midnight(date),
+            end=local_midnight(date + dt.timedelta(days=1)),
+        ),
     ).fetchall()
 
 
 def inconsecutive_comparison(cur: psycopg.Cursor, area: Area, n: int, date: dt.date):
-    cur.execute(sql.SQL("SET TimeZone = {}").format(sql.Literal(area.tz)))
     query_area_date_exceptions(cur, area, date)
     entries = inconsecutive(cur, area, n, date)
     df = pd.DataFrame(entries, columns=["ts", "area", "price", "row_number()"])
     avg_1d = cur.execute(
         """
-        SELECT AVG(price) as price FROM prices WHERE area = %(area)s AND %(date)s::date + INTERVAL '1 day' > ts AND ts >= %(date)s::date
+        SELECT AVG(price) as price
+        FROM prices
+        WHERE area = %(area)s AND %(start)s <= ts AND ts < %(end)s
         """,
-        dict(area=(area), date=date.isoformat()),
+        dict(
+            area=area.name,
+            start=local_midnight(date),
+            end=local_midnight(date + dt.timedelta(days=1)),
+        ),
     ).fetchone()
     if avg_1d is None or len(avg_1d) < 1:
         raise AnalyzeError("Faulty query")
@@ -140,7 +152,6 @@ def inconsecutive_comparison(cur: psycopg.Cursor, area: Area, n: int, date: dt.d
 
 
 def consecutive(cur: psycopg.Cursor, area: Area, n: int, date: dt.date):
-    cur.execute(sql.SQL("SET TimeZone = {}").format(sql.Literal(area.tz)))
     query_area_date_exceptions(cur, area, date)
     if n <= 0:
         raise ValueError(f"n must be positive, got {n}")
@@ -150,50 +161,66 @@ def consecutive(cur: psycopg.Cursor, area: Area, n: int, date: dt.date):
     return cur.execute(
         """
         WITH cte AS (
-            SELECT *, SUM(price) OVER (
+            SELECT ts, area, price, SUM(price) OVER (
                 ORDER BY ts
                 ROWS BETWEEN %(n)s - 1 PRECEDING AND CURRENT ROW
             ) AS window_sum, row_number() OVER (ORDER BY ts) as rn
             FROM prices
-            WHERE area = %(area)s AND (%(date)s::date + INTERVAL '1 day') > ts AND ts >= %(date)s::date)
-        SELECT *
+            WHERE area = %(area)s AND %(start)s <= ts AND ts < %(end)s
+        )
+        SELECT ts, area, price, window_sum, rn
         FROM cte
         WHERE rn >= %(n)s
         ORDER BY window_sum
         LIMIT 1
         """,
-        dict(area=area._name_, n=n, date=date.isoformat()),
+        dict(
+            n=n,
+            area=area.name,
+            start=local_midnight(date),
+            end=local_midnight(date + dt.timedelta(days=1)),
+        ),
     ).fetchone()
 
 
 def consecutive_comparison(cur: psycopg.Cursor, area: Area, n: int, date: dt.date):
-    cur.execute(sql.SQL("SET TimeZone = {}").format(sql.Literal(area.tz)))
     query_area_date_exceptions(cur, area, date)
     result = consecutive(cur, area, n, date)
-    end, *_ = result
+    win_end, *_ = result
     factor = cur.execute(
         """
         SELECT avg1d.price / CASE WHEN cheapest.price > 0 THEN cheapest.price ELSE 0.001 END, avg1d.price, cheapest.price
-        FROM (SELECT AVG(price) as price FROM prices WHERE area = %(area)s AND %(date)s::date + INTERVAL '1 day' > ts AND ts >= %(date)s::date) avg1d,
-            (SELECT AVG(price) as price FROM prices WHERE area = %(area)s AND %(end)s + INTERVAL '15 minutes' >= ts AND ts > %(end)s - INTERVAL '%(minutes)s minutes') cheapest
+        FROM (SELECT AVG(price) as price FROM prices WHERE area = %(area)s AND %(start)s <= ts AND ts < %(end)s) avg1d,
+            (SELECT AVG(price) as price FROM prices WHERE area = %(area)s AND %(win_start)s <= ts AND ts < %(win_end)s) cheapest
         """,
-        dict(area=(area), date=date.isoformat(), end=end, minutes=n * 15),
+        dict(
+            area=area.name,
+            start=local_midnight(date),
+            end=local_midnight(date + dt.timedelta(days=1)),
+            win_start=win_end - dt.timedelta(minutes=(n - 1) * 15),
+            win_end=win_end + dt.timedelta(minutes=15),
+        ),
     ).fetchone()
     if factor is None or len(factor) < 1:
         raise AnalyzeError("Faulty query")
-    return end, factor[0], factor[2]
+    return win_end, factor[0], factor[2]
 
 
 def compare(cur: psycopg.Cursor, area: Area, date: dt.date):
-    cur.execute(sql.SQL("SET TimeZone = {}").format(sql.Literal(area.tz)))
     query_area_date_exceptions(cur, area, date)
     result = cur.execute(
         """
         SELECT avg1d.price / CASE WHEN avg7d.price > 0 THEN avg7d.price ELSE 0.001 END
-        FROM (SELECT AVG(price) as price FROM prices WHERE area = %(area)s AND %(date)s::date + INTERVAL '1 day' > ts AND ts >= %(date)s::date) avg1d,
-            (SELECT AVG(price) as price FROM prices WHERE area = %(area)s AND %(date)s::date > ts AND ts >= %(date)s::date - INTERVAL '7 days') avg7d
+        FROM (SELECT AVG(price) as price FROM prices WHERE area = %(area)s AND %(start)s <= ts AND ts < %(end)s) avg1d,
+            (SELECT AVG(price) as price FROM prices WHERE area = %(area)s AND %(d7_start)s <= ts AND ts < %(d7_end)s) avg7d
         """,
-        dict(area=area.name, date=date.isoformat()),
+        dict(
+            area=area.name,
+            start=local_midnight(date),
+            end=local_midnight(date + dt.timedelta(days=1)),
+            d7_start=local_midnight(date) - dt.timedelta(days=7),
+            d7_end=local_midnight(date),
+        ),
     ).fetchone()
     if result is None or len(result) < 1:
         raise AnalyzeError("Faulty query")
@@ -212,13 +239,17 @@ def get_data(
 def get_over_threshold(
     cur: psycopg.Cursor, area: Area, date: dt.date, threshold: float
 ):
-    cur.execute(sql.SQL("SET TimeZone = {}").format(sql.Literal(area.tz)))
     query_area_date_exceptions(cur, area, date)
     return cur.execute(
         """
         SELECT ts, area, price
         FROM prices
-        WHERE area = %(area)s AND %(date)s::date + INTERVAL '1 day' > ts AND ts >= %(date)s::date AND price > %(th)s
+        WHERE area = %(area)s AND %(start)s <= ts AND ts < %(end)s AND price > %(th)s
         """,
-        dict(area=area.name, date=date.isoformat(), th=threshold),
+        dict(
+            area=area.name,
+            start=local_midnight(date),
+            end=local_midnight(date + dt.timedelta(days=1)),
+            th=threshold,
+        ),
     ).fetchall()

@@ -192,11 +192,11 @@ def test_consecutive_invalid_n_dst(populated, area, n, date):
 def test_compare(populated, area: Area, date: dt.date):
     factor = compare(populated.cursor(), area, date=date)
     series = prices_simulated[area.name]
-    today_mask = (series.index >= local_midnight(date, area)) & (
-        series.index < local_midnight(date + dt.timedelta(days=1), area)
+    today_mask = (series.index >= local_midnight(date)) & (
+        series.index < local_midnight(date + dt.timedelta(days=1))
     )
-    week_mask = (series.index < local_midnight(date, area)) & (
-        series.index >= local_midnight(date - dt.timedelta(days=7), area)
+    week_mask = (series.index < local_midnight(date)) & (
+        series.index >= local_midnight(date - dt.timedelta(days=7))
     )
 
     expected = series[today_mask].mean() / series[week_mask].mean()

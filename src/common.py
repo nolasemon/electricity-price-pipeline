@@ -47,7 +47,7 @@ def create_tables(cur: psycopg.Cursor):
         """)
 
 
-def local_midnight(date: dt.date, area: Area | ZoneInfo):
+def local_midnight(date: dt.date, area: Area | ZoneInfo = BIDDING_TZ):
     if isinstance(area, Area):
         area = ZoneInfo(area.tz)
     return dt.datetime.combine(date, dt.time(0), tzinfo=area)
