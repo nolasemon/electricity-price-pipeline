@@ -24,16 +24,23 @@ class AnalyzeError(Exception):
     pass
 
 
-def get_date_slot_count(area: Area, date: dt.date):
-    return (
-        local_midnight(date + dt.timedelta(days=1), area).timestamp()
-        - local_midnight(date, area).timestamp()
-    ) // SLOT_DURATION
+def get_date_slot_count(area: Area, date: dt.date, n: int = 1) -> int:
+    return int(
+        (
+            local_midnight(date + dt.timedelta(days=1), area).timestamp()
+            - local_midnight(date - dt.timedelta(days=n - 1), area).timestamp()
+        )
+        // SLOT_DURATION
+    )
 
 
 def query_area_date(
-    cur: psycopg.Cursor, area: Area, date: dt.date, tz: ZoneInfo | None = None
-):
+    cur: psycopg.Cursor,
+    area: Area,
+    date: dt.date,
+    n: int = 1,
+    tz: ZoneInfo | None = None,
+) -> list[tuple[dt.datetime, str, decimal.Decimal]]:
     return cur.execute(
         """
         SELECT ts, area, price
@@ -42,7 +49,7 @@ def query_area_date(
     """,
         dict(
             area=area.name,
-            start=local_midnight(date),
+            start=local_midnight(date - dt.timedelta(days=n - 1)),
             end=local_midnight(date + dt.timedelta(days=1)),
         ),
     ).fetchall()
@@ -53,9 +60,8 @@ def is_query_empty(cur: psycopg.Cursor, area: Area, date: dt.date):
     return len(rows) == 0
 
 
-def is_query_full(cur: psycopg.Cursor, area: Area, date: dt.date):
-    rows = query_area_date(cur, area, date, BIDDING_TZ)
-    slots = get_date_slot_count(BIDDING_AREA, date)
+def is_query_complete(rows, date: dt.date, n=1):
+    slots = get_date_slot_count(BIDDING_AREA, date, n)
     return len(rows) >= slots
 
 
@@ -86,7 +92,8 @@ def should_be_published(date: dt.date, now: dt.datetime | None = None):
 
 
 def query_area_date_exceptions(cur: psycopg.Cursor, area: Area, date: dt.date):
-    if not is_query_full(cur, area, date):
+    rows = query_area_date(cur, area, date)
+    if not is_query_complete(rows, date):
         if not may_be_published(date):
             raise ValueError(
                 f"Data for date {date} in area {area.meaning} are not meant to be published yet"
@@ -219,13 +226,52 @@ def cheapest_consecutive_avg(
     return float(result[0])
 
 
-def get_data(
+def get_date_data(
     cur: psycopg.Cursor, area: Area, date: dt.date, tz: ZoneInfo | None = None
 ):
     return pd.DataFrame(
-        data=query_area_date(cur, area, date, tz),
+        data=query_area_date(cur, area, date, 1, tz),
         columns=np.array(["ts", "area", "price"]),
     )
+
+
+def get_threshold(cur: psycopg.Cursor, date: dt.date, area: Area | None = None):
+    if area is not None:
+        result = cur.execute(
+            """
+            WITH cte AS (
+                SELECT percentile_cont(0.6) WITHIN GROUP (ORDER BY price) as price
+                FROM prices
+                WHERE area = %(area)s AND %(start)s <= ts AND ts < %(end)s
+                GROUP BY EXTRACT(HOUR FROM ts)
+            )
+            SELECT avg(price)
+            FROM cte
+            """,
+            dict(
+                area=area.name,
+                start=local_midnight(date) - dt.timedelta(days=30),
+                end=local_midnight(date),
+            ),
+        ).fetchone()
+    else:
+        result = cur.execute(
+            """
+            SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY price)
+            FROM prices
+            WHERE %(start)s <= ts AND ts < %(end)s
+            """,
+            dict(
+                start=local_midnight(date) - dt.timedelta(days=30),
+                end=local_midnight(date),
+            ),
+        ).fetchone()
+    if result is None:
+        raise AnalyzeError("Faulty query")
+    if result[0] is None:
+        return None
+    logger.debug("%s, %s", area.meaning if area is not None else "Global", result)
+    return round(float(result[0]), 2)
 
 
 def get_over_threshold(
