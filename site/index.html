@@ -58,6 +58,9 @@
   footer { margin-top: 40px; padding-top: 12px; border-top: 1px solid var(--rule);
            color: var(--text-2); font-size: .875rem; }
   footer a { color: inherit; }
+  /* x is the slot index; hide Plotly's x-axis hover label (it would show the index).
+     The bar's own hover label already shows the clock time. */
+  #chart .hoverlayer .axistext { display: none; }
 </style>
 </head>
 <body>
@@ -68,6 +71,7 @@
 
   <div class="controls">
     <label>Area <select id="area"></select></label>
+    <label>Day <select id="day"></select></label>
     <label>Duration <select id="n"></select></label>
     <label>Cheapest
       <select id="mode">
@@ -106,8 +110,9 @@ fetch(src)
 function init() {
   $("meta").textContent = `Updated ${DATA.generated_at.replace("T", " ").slice(0, 16)}`;
   if (DATA.example) $("banner").innerHTML = '<div class="banner">Example data, not real prices.</div>';
-  // Only areas with a complete day; grouped by country (code prefix: IT_CSUD -> IT).
-  const areas = Object.keys(DATA.areas).filter((a) => DATA.areas[a].status === "ok").sort();
+  // Only areas with at least one complete day; grouped by country (code prefix: IT_CSUD -> IT).
+  const areas = Object.keys(DATA.areas)
+    .filter((a) => Object.values(DATA.areas[a].days ?? {}).some((d) => d.status === "ok")).sort();
   if (areas.length === 0) {
     $("content").innerHTML = "<p>No prices in the database yet.</p>";
     return;
@@ -121,19 +126,39 @@ function init() {
   for (const a of areas) (groups[country(a)] ??= []).push(a);
   $("area").innerHTML = Object.keys(groups).sort().map((g) =>
     `<optgroup label="${g}">` +
-    groups[g].map((a) => `<option value="${a}">${a} · ${DATA.areas[a].date}</option>`).join("") +
+    groups[g].map((a) => `<option value="${a}">${a}</option>`).join("") +
     "</optgroup>").join("");
   const fromHash = location.hash.slice(1).toUpperCase();
   if (areas.includes(fromHash)) $("area").value = fromHash;
-  $("area").onchange = () => { location.hash = $("area").value; fillN(); render(); };
+  $("area").onchange = () => { location.hash = $("area").value; fillDays(); fillN(); render(); };
+  $("day").onchange = () => { fillN(); render(); };
   $("n").onchange = render;
   $("mode").onchange = render;
+  fillDays();
   fillN();
   render();
 }
 
+// The selected area's fields (tz, unit) merged with the selected day's stats.
+function current() {
+  const area = DATA.areas[$("area").value];
+  const day = $("day").value;
+  return { tz: area.tz, unit: area.unit, date: day, ...area.days[day] };
+}
+
+// The selected area's days, newest first; keeps the chosen day when switching
+// areas if that area has it, otherwise picks the newest complete day.
+function fillDays() {
+  const days = DATA.areas[$("area").value].days;
+  const keep = $("day").value;
+  const dates = Object.keys(days).sort().reverse();
+  $("day").innerHTML = dates.map((d) => `<option value="${d}">${d}</option>`).join("");
+  $("day").value = days[keep]?.status === "ok" ? keep
+    : dates.find((d) => days[d].status === "ok") ?? dates[0];
+}
+
 function fillN() {
-  const a = DATA.areas[$("area").value];
+  const a = current();
   const keep = $("n").value;
   const ns = a.cheapest ? Object.keys(a.cheapest).map(Number).sort((x, y) => x - y) : [];
   $("n").innerHTML = ns.map((n) => `<option value="${n}">${n / 4} h</option>`).join("");
@@ -143,7 +168,7 @@ function fillN() {
 
 function render() {
   const code = $("area").value;
-  const a = DATA.areas[code];
+  const a = current();
   if (a.status !== "ok") {
     $("content").innerHTML = `<p>Prices for ${code} on ${a.date} are not in the database yet.</p>`;
     return;
@@ -179,23 +204,28 @@ function render() {
   const pickedText = `${what}, avg ${fmt(sel.avg_price)} ${a.unit}` +
     `<br><span class="key">${vsDay}</span>`;
 
+  console.log(a.last_7d_avg)
   const vs7d = a.last_7d_avg == null ? "no 7-day history"
     : versus(a.date_avg, a.last_7d_avg, "the last 7 days");
-  const hp = a.high_price.periods.length
-    ? a.high_price.periods.map((p) => `${hhmm(p.start)}–${hhmm(p.end)}`).join(", ")
-    : "none";
+  // threshold is null when there was no price history to derive it from.
+  const th = a.high_price.threshold;
+  const hp = th == null ? "no recent price history"
+    : a.high_price.periods.length
+      ? a.high_price.periods.map((p) => `${hhmm(p.start)}–${hhmm(p.end)}`).join(", ")
+      : "none";
+  const thLabel = th == null ? "High prices" : `Above ${th} ${a.unit}`;
 
   $("content").innerHTML = `
     <div class="facts">
       <div class="fact"><div class="k">${code}, ${a.date} (${a.tz})</div><div class="v">${vs7d}</div></div>
       <div class="fact"><div class="k">Cheapest ${$("n").value / 4} h</div><div class="v">${pickedText}</div></div>
-      <div class="fact"><div class="k">Above ${a.high_price.threshold} ${a.unit}</div><div class="v">${hp}</div></div>
+      <div class="fact"><div class="k">${thLabel}</div><div class="v">${hp}</div></div>
     </div>
     <div id="chart"></div>
     <div class="key">
       <span class="swatch" style="background:${css("--bar")}"></span>price
       <span class="swatch" style="background:${css("--bar-hi")}"></span>cheapest ${$("n").value / 4} h
-      <span style="margin-left:12px">- - threshold</span>
+      ${th == null ? "" : `<span style="margin-left:12px">- - threshold</span>`}
     </div>
     <details><summary>Table</summary>
       <table><tr><th>Time</th><th>${a.unit}</th></tr>
@@ -207,39 +237,54 @@ function render() {
 }
 
 function drawChart(a, picked) {
-  // x is a category per slot, labelled with the local clock time so the hover
-  // label always shows the time. On the DST autumn day a local time repeats;
-  // a zero-width space keeps the repeated label a separate category (and bar).
+  // x is the slot index, so a local time repeated on the DST autumn day is still
+  // its own bar. Bar i spans i-0.5..i+0.5; a tick at i-0.5 marks slot i's start.
+  // Ticks every 3 h counted from the day's first slot, plus the day's end, so both
+  // edges are labelled even where the market day starts at 01:00 or 23:00 local.
+  const n = a.prices.ts.length;
   const idx = a.prices.ts.map((_, i) => i);
-  const seen = new Set();
-  const cats = a.prices.ts.map((ts) => {
-    let label = hhmm(ts);
-    while (seen.has(label)) label += "\u200b";
-    seen.add(label);
-    return label;
-  });
-  const tickvals = idx.filter((i) => a.prices.ts[i].slice(14, 16) === "00" && Number(a.prices.ts[i].slice(11, 13)) % 3 === 0);
+  const starts = idx.filter((i) => i % 12 === 0);
+  const endLabel = new Date(Date.parse(a.prices.ts[n - 1]) + 15 * 60 * 1000)
+    .toLocaleTimeString("en-GB", { timeZone: a.tz, hour: "2-digit", minute: "2-digit" });
   const text = css("--text-2"), rule = css("--rule");
+
+  // "Now" marker, only when the current moment falls inside the shown day:
+  // slot index plus the fraction of the slot already passed.
+  const slot = 15 * 60 * 1000, now = Date.now();
+  const i = a.prices.ts.findIndex((ts) => Date.parse(ts) <= now && now < Date.parse(ts) + slot);
+  const nowX = i < 0 ? null : i - 0.5 + (now - Date.parse(a.prices.ts[i])) / slot;
+  const shapes = [];
+  if (a.high_price.threshold != null) shapes.push({
+    type: "line", xref: "paper", x0: 0, x1: 1, y0: a.high_price.threshold, y1: a.high_price.threshold,
+    line: { color: text, width: 1, dash: "dash" } });
+  if (nowX != null) shapes.push({
+    type: "line", yref: "paper", y0: 0, y1: 1, x0: nowX, x1: nowX,
+    line: { color: text, width: 1.5 } });
+  const annotations = nowX == null ? [] : [{
+    x: nowX, y: 1, yref: "paper", yanchor: "bottom", text: "now", showarrow: false,
+    font: { size: 11, color: text } }];
   Plotly.newPlot("chart", [{
     type: "bar",
-    x: cats,
+    x: idx,
     y: a.prices.price,
     marker: { color: a.prices.ts.map((ts) => picked.has(ts) ? css("--bar-hi") : css("--bar")) },
     customdata: a.prices.ts.map(hhmm),
     hovertemplate: `%{customdata}: %{y:.2f} ${a.unit}<extra></extra>`,
   }], {
-    margin: { l: 48, r: 8, t: 8, b: 32 },
+    margin: { l: 48, r: 24, t: 20, b: 32 },  // t: room for "now"; r: room for the end-of-day tick label
     hovermode: "x",  // hover anywhere in a slot's column, not only on the bar itself
     bargap: 0.15,
     paper_bgcolor: "rgba(0,0,0,0)",
     plot_bgcolor: "rgba(0,0,0,0)",
     font: { color: text, family: "system-ui, sans-serif", size: 12 },
-    xaxis: { type: "category", tickvals: tickvals.map((i) => cats[i]),
-             ticktext: tickvals.map((i) => hhmm(a.prices.ts[i])), showgrid: false,
-             range: [-0.5, idx.length - 0.5], fixedrange: true },
+    xaxis: { type: "linear", tickvals: [...starts.map((i) => i - 0.5), n - 0.5],
+             ticktext: [...starts.map((i) => hhmm(a.prices.ts[i])), endLabel],
+             ticks: "outside", showgrid: false, zeroline: false,
+             // a hair past the last edge: Plotly may drop a tick exactly on the range end
+             range: [-0.5, n - 0.5 + 0.01], fixedrange: true },
     yaxis: { title: { text: a.unit }, gridcolor: rule, zeroline: false, fixedrange: true },
-    shapes: [{ type: "line", xref: "paper", x0: 0, x1: 1, y0: a.high_price.threshold, y1: a.high_price.threshold,
-               line: { color: text, width: 1, dash: "dash" } }],
+    shapes,
+    annotations,
     showlegend: false,
   }, { displayModeBar: false, responsive: true });
 }

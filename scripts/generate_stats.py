@@ -16,9 +16,11 @@ from src.analyze import (
     cheapest_consecutive_slots,
     cheapest_inconsecutive_avg,
     cheapest_inconsecutive_slots,
-    get_data,
+    get_date_data,
+    get_date_slot_count,
     get_over_threshold,
-    is_query_full,
+    is_query_complete,
+    query_area_date, get_threshold,
 )
 from src.common import BIDDING_TZ, ColorFormatter, DataNotAvailable, DataNotPublished
 
@@ -27,12 +29,16 @@ logger = logging.getLogger(__name__)
 
 def area_date_stats(cur, area, date, threshold):
     date_avg = avg_over_days(cur, area, date, 1)
-    last_7d_avg = avg_over_days(cur, area, date - dt.timedelta(days=1), n=7)
+    rows = query_area_date(cur, area, date - dt.timedelta(days=1), 7)
+    if is_query_complete(rows, date - dt.timedelta(days=1), 7):
+        last_7d_avg = avg_over_days(cur, area, date - dt.timedelta(days=1), n=7)
+    else:
+        last_7d_avg = None
+
+    threshold = get_threshold(cur, date, area)
+    if threshold is None:
+        threshold = get_threshold(cur, date)
     high_price_periods = get_over_threshold(cur, area, date, threshold)
-    data = get_data(cur, area, date, BIDDING_TZ)
-    logger.debug("rows %s", len(data))
-    data["ts"] = data["ts"].dt.tz_convert(area.tz)
-    data["price"] = data["price"].apply(float)
     high_price_periods = pd.Series(
         [pd.Timestamp(p[0]).tz_convert(area.tz) for p in high_price_periods]
     )
@@ -41,18 +47,20 @@ def area_date_stats(cur, area, date, threshold):
     high_price_periods = high_price_periods.groupby(groups).agg(["min", "max"])
     high_price_periods["max"] = high_price_periods["max"] + pd.Timedelta(minutes=15)
 
+    data = get_date_data(cur, area, date, BIDDING_TZ)
+    data["ts"] = data["ts"].dt.tz_convert(area.tz)
+    data["price"] = data["price"].apply(float)
+
     result = {
         "date_avg": date_avg,
         "last_7d_avg": last_7d_avg,
-        "tz": area.tz,
-        "unit": "EUR/MWh",
         "cheapest": dict(),
         "high_price": {
             "threshold": threshold,
             "periods": [
                 {"start": start.isoformat(), "end": end.isoformat()}
                 for _, (start, end) in high_price_periods.iterrows()
-            ],
+            ] if high_price_periods is not None else None,
         },
         "prices": {
             "ts": [t.isoformat() for t in data["ts"]],
@@ -60,7 +68,7 @@ def area_date_stats(cur, area, date, threshold):
         },
     }
 
-    for n in range(4, 92, 4):
+    for n in range(4, get_date_slot_count(area, date), 4):
         end, window_sum, *_ = cheapest_consecutive_slots(cur, area, n, date)
         avg_price1 = window_sum / n
         end = pd.Timestamp(end) + pd.Timedelta(minutes=15)
@@ -115,12 +123,14 @@ def main():
         # find furthest complete day
         today = dt.datetime.now(BIDDING_TZ).date()
         date = today + dt.timedelta(days=1)
-        while not is_query_full(cur, area, date) and today - date < dt.timedelta(
+        rows = query_area_date(cur, area, date)
+        while not is_query_complete(rows, date) and today - date < dt.timedelta(
             days=1
         ):
             date -= dt.timedelta(days=1)
+            rows = query_area_date(cur, area, date)
 
-        if not is_query_full(cur, area, date):
+        if not is_query_complete(rows, date):
             output["areas"][area.name] = {
                 "status": "missing",
                 "date": date.isoformat(),
@@ -129,27 +139,33 @@ def main():
 
         logger.debug("Chose %s for %s", date, area.meaning)
 
-        try:
-            stats = area_date_stats(cur, area, date, threshold)
-            output["areas"][area.name] = {
-                "status": "ok",
-                "date": date.isoformat(),
-                **stats,
-            }
-        except (AnalyzeError, DataNotAvailable, DataNotPublished, IngestError):
-            logger.exception("Exception occurrred while evaluating statistics")
-            output["areas"][area.name] = {
-                "status": "missing",
-                "date": date.isoformat(),
-            }
+        output["areas"][area.name] = {
+            "tz": area.tz,
+            "unit": "EUR/MWh",
+            "days": {}
+        }
+        while len(output["areas"][area.name]["days"]) < 2:
+            try:
+                stats = area_date_stats(cur, area, date, threshold)
+                output["areas"][area.name]["days"][date.isoformat()] = {
+                    "status": "ok",
+                    **stats,
+                }
+                date -= dt.timedelta(days=1)
+            except (AnalyzeError, DataNotAvailable, DataNotPublished, IngestError):
+                logger.exception("Exception occurrred while evaluating statistics")
+                output["areas"][area.name]["days"][date.isoformat()] = {
+                    "status": "missing",
+                    "date": date.isoformat(),
+                }
 
     # tested = output
     # for any in tested:
     #     try:
     #         json.dumps(tested[any])
     #     except TypeError:
-    #         print("Not serializable", any)
-    #         print(tested[any])
+    #         print(f"Not serializable {any!r}")
+    #         print(f"{tested[any]=}")
     print(json.dumps(output))
 
 
