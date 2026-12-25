@@ -239,14 +239,9 @@ def get_threshold(cur: psycopg.Cursor, date: dt.date, area: Area | None = None):
     if area is not None:
         result = cur.execute(
             """
-            WITH cte AS (
-                SELECT percentile_cont(0.6) WITHIN GROUP (ORDER BY price) as price
-                FROM prices
-                WHERE area = %(area)s AND %(start)s <= ts AND ts < %(end)s
-                GROUP BY EXTRACT(HOUR FROM ts)
-            )
-            SELECT avg(price)
-            FROM cte
+            SELECT percentile_cont(0.9) WITHIN GROUP (ORDER BY price)
+            FROM prices
+            WHERE area = %(area)s AND %(start)s <= ts AND ts < %(end)s
             """,
             dict(
                 area=area.name,
