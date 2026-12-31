@@ -31,6 +31,23 @@ docker compose up -d db
 uv run pytest
 ```
 
+## Ask an AI assistant (MCP server)
+
+`scripts/mcp_server.py` is a local [MCP](https://modelcontextprotocol.io) server that lets any LLM application with MCP support query the database. It has one tool, which finds the cheapest consecutive block of a given length inside a time window, e.g. "when should I run a 2-hour wash in Belgium today, between 08:00 and 20:00?". The model only picks the arguments, and the calculation is done in SQL and Python.
+
+The server runs over stdio, so the client starts it. Many clients accept a configuration like this:
+
+```json
+{
+  "mcpServers": {
+    "electricity-prices": {
+      "command": "uv",
+      "args": ["--directory", "/path/to/this/repo", "run", "-m", "scripts.mcp_server"]
+    }
+  }
+}
+```
+
 ## Decisions
 
 - **Natural key `(ts, area)`, idempotent upsert on conflict.** Re-running ingest for any day never duplicates rows, so a failed or repeated run is harmless.
