@@ -36,7 +36,7 @@ class DataNotAvailable(Exception):
     pass
 
 
-def create_tables(cur: psycopg.Cursor):
+def ensure_tables(cur: psycopg.Cursor):
     cur.execute("""
         CREATE TABLE IF NOT EXISTS prices (
             ts TIMESTAMPTZ,

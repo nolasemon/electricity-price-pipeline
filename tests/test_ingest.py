@@ -9,26 +9,28 @@ import requests
 from dotenv import load_dotenv
 from entsoe.mappings import Area
 
-from src.common import BIDDING_TZ, create_tables
+from src.common import BIDDING_TZ, ensure_tables
 from src.ingest import ingest
 
 
 @pytest.fixture(scope="module")
 def conn():
     load_dotenv()
-    conninfo = f"dbname=postgres user={os.environ['POSTGRES_USER']} password={os.environ['POSTGRES_PASSWORD']} host=localhost port=5432"
-    with psycopg.connect(conninfo, autocommit=True) as pconn, pconn.cursor() as pcur:
+    url = os.environ["TEST_DATABASE_URL"]
+    with (
+        psycopg.connect(url, dbname="postgres", autocommit=True) as pconn,
+        pconn.cursor() as pcur,
+    ):
         pcur.execute("DROP DATABASE IF EXISTS test;")
         pcur.execute("CREATE DATABASE test;")
-        conninfo = f"dbname=test user={os.environ['POSTGRES_USER']} password={os.environ['POSTGRES_PASSWORD']} host=localhost port=5432"
-        with psycopg.connect(conninfo) as conn:
+        with psycopg.connect(url) as conn:
             yield conn
-        # pcur.execute("DROP DATABASE test;")
+        pcur.execute("DROP DATABASE test;")
 
 
 @pytest.fixture
 def clean_db(conn):
-    create_tables(conn.cursor())
+    ensure_tables(conn.cursor())
     conn.commit()
     yield conn
     conn.execute("TRUNCATE TABLE prices")

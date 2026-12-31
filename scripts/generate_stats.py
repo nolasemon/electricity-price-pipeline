@@ -21,7 +21,6 @@ from src.analyze import (
     get_over_threshold,
     get_threshold,
     is_query_complete,
-    query_area_date,
 )
 from src.common import BIDDING_TZ, ColorFormatter, DataNotAvailable, DataNotPublished
 
@@ -30,8 +29,7 @@ logger = logging.getLogger(__name__)
 
 def area_date_stats(cur, area, date, threshold):
     date_avg = avg_over_days(cur, area, date, 1)
-    rows = query_area_date(cur, area, date - dt.timedelta(days=1), 7)
-    if is_query_complete(rows, date - dt.timedelta(days=1), 7):
+    if is_query_complete(cur, area, date - dt.timedelta(days=1), 7):
         last_7d_avg = avg_over_days(cur, area, date - dt.timedelta(days=1), n=7)
     else:
         last_7d_avg = None
@@ -126,12 +124,12 @@ def main():
         # find furthest complete day
         today = dt.datetime.now(BIDDING_TZ).date()
         date = today + dt.timedelta(days=1)
-        rows = query_area_date(cur, area, date)
-        while not is_query_complete(rows, date) and today - date < dt.timedelta(days=1):
+        while not is_query_complete(cur, area, date) and today - date < dt.timedelta(
+            days=1
+        ):
             date -= dt.timedelta(days=1)
-            rows = query_area_date(cur, area, date)
 
-        if not is_query_complete(rows, date):
+        if not is_query_complete(cur, area, date):
             output["areas"][area.name] = {
                 "status": "missing",
                 "date": date.isoformat(),
@@ -148,13 +146,13 @@ def main():
                     "status": "ok",
                     **stats,
                 }
-                date -= dt.timedelta(days=1)
             except (AnalyzeError, DataNotAvailable, DataNotPublished, IngestError):
                 logger.exception("Exception occurrred while evaluating statistics")
                 output["areas"][area.name]["days"][date.isoformat()] = {
                     "status": "missing",
                     "date": date.isoformat(),
                 }
+            date -= dt.timedelta(days=1)
 
     # tested = output
     # for any in tested:

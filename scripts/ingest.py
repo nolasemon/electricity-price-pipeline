@@ -8,7 +8,7 @@ from entsoe.mappings import Area
 
 from src.common import (
     ColorFormatter,
-    create_tables,
+    ensure_tables,
 )
 from src.ingest import ingest_tomorrow
 
@@ -30,7 +30,7 @@ def main():
     areas = list(Area)
 
     with psycopg.connect(conninfo) as conn:
-        create_tables(conn.cursor())
+        ensure_tables(conn.cursor())
         conn.commit()
         ingest_tomorrow(client, conn, areas)
 

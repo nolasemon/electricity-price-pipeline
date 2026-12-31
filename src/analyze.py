@@ -1,6 +1,7 @@
 import datetime as dt
 import decimal
 import logging
+from math import ceil
 from zoneinfo import ZoneInfo
 
 import numpy as np
@@ -24,45 +25,63 @@ class AnalyzeError(Exception):
     pass
 
 
-def get_date_slot_count(area: Area, date: dt.date, n: int = 1) -> int:
-    return int(
-        (
-            local_midnight(date + dt.timedelta(days=1), area).timestamp()
-            - local_midnight(date - dt.timedelta(days=n - 1), area).timestamp()
-        )
-        // SLOT_DURATION
+def get_slot_count(start: dt.datetime, end: dt.datetime) -> int:
+    """Get number of slots that start in the range [start, end),
+    same as `start <= ts AND ts < end` in SQL"""
+    return ceil(end.timestamp() / SLOT_DURATION) - ceil(
+        start.timestamp() / SLOT_DURATION
     )
 
 
-def query_area_date(
+def get_date_slot_count(area: Area, date: dt.date, n: int = 1) -> int:
+    return get_slot_count(
+        local_midnight(date - dt.timedelta(days=n - 1), area),
+        local_midnight(date + dt.timedelta(days=1), area),
+    )
+
+
+def entries_count(
+    cur: psycopg.Cursor,
+    area: Area,
+    start: dt.datetime,
+    end: dt.datetime,
+) -> int:
+    result = cur.execute(
+        """
+        SELECT COUNT(*)
+        FROM prices
+        WHERE area = %(area)s AND %(start)s <= ts AND ts < %(end)s
+    """,
+        dict(area=area.name, start=start, end=end),
+    ).fetchone()
+    if result is None or len(result) != 1:
+        raise AnalyzeError("Faulty query")
+    return int(result[0])
+
+
+def entries_count_over_days(
     cur: psycopg.Cursor,
     area: Area,
     date: dt.date,
     n: int = 1,
     tz: ZoneInfo | None = None,
-) -> list[tuple[dt.datetime, str, decimal.Decimal]]:
-    return cur.execute(
-        """
-        SELECT ts, area, price
-        FROM prices
-        WHERE area = %(area)s AND %(start)s <= ts AND ts < %(end)s
-    """,
-        dict(
-            area=area.name,
-            start=local_midnight(date - dt.timedelta(days=n - 1)),
-            end=local_midnight(date + dt.timedelta(days=1)),
-        ),
-    ).fetchall()
+) -> int:
+    return entries_count(
+        cur,
+        area,
+        local_midnight(date - dt.timedelta(days=n - 1)),
+        local_midnight(date + dt.timedelta(days=1)),
+    )
 
 
 def is_query_empty(cur: psycopg.Cursor, area: Area, date: dt.date):
-    rows = query_area_date(cur, area, date)
-    return len(rows) == 0
+    return entries_count_over_days(cur, area, date) == 0
 
 
-def is_query_complete(rows, date: dt.date, n=1):
+def is_query_complete(cur: psycopg.Cursor, area: Area, date: dt.date, n=1):
+    rows = entries_count_over_days(cur, area, date, n)
     slots = get_date_slot_count(BIDDING_AREA, date, n)
-    return len(rows) >= slots
+    return rows >= slots
 
 
 def may_be_published(date: dt.date, now: dt.datetime | None = None):
@@ -92,11 +111,12 @@ def should_be_published(date: dt.date, now: dt.datetime | None = None):
 
 
 def query_area_date_exceptions(cur: psycopg.Cursor, area: Area, date: dt.date):
-    rows = query_area_date(cur, area, date)
-    if not is_query_complete(rows, date):
+    rows_count = entries_count_over_days(cur, area, date)
+    slots_count = get_date_slot_count(area, date)
+    if rows_count < slots_count:
         if not may_be_published(date):
             raise ValueError(
-                f"Data for date {date} in area {area.meaning} are not meant to be published yet"
+                f"Data for date {date} in area {area.meaning} is not published yet"
             )
         if not should_be_published(date):
             raise DataNotPublished(
@@ -109,14 +129,17 @@ def query_area_date_exceptions(cur: psycopg.Cursor, area: Area, date: dt.date):
 
 
 def cheapest_inconsecutive_slots(
-    cur: psycopg.Cursor, area: Area, n: int, date: dt.date
+    cur: psycopg.Cursor,
+    area: Area,
+    n: int,
+    date: dt.date,
 ) -> list[tuple[dt.datetime, str, decimal.Decimal, int]]:
     query_area_date_exceptions(cur, area, date)
     if n <= 0:
         raise ValueError(f"n must be positive, got {n}")
-    rows = query_area_date(cur, area, date)
-    if n > len(rows):
-        raise ValueError(f"n must fit in one day ({len(rows)}), got {n}")
+    rows_count = entries_count_over_days(cur, area, date)
+    if n > rows_count:
+        raise ValueError(f"n must fit in one day ({rows_count}), got {n}")
     return cur.execute(
         """
         WITH cte AS (
@@ -144,7 +167,7 @@ def cheapest_inconsecutive_avg(
     return df["price"].mean()
 
 
-def avg_over_days(cur: psycopg.Cursor, area: Area, date: dt.date, n: int):
+def avg_over_days(cur: psycopg.Cursor, area: Area, date: dt.date, n: int = 1):
     """Returns average price in given area over n days ending on date"""
     scope = dict(
         area=area.name,
@@ -171,12 +194,40 @@ def cheapest_consecutive_slots(
     cur: psycopg.Cursor, area: Area, n: int, date: dt.date
 ) -> tuple[dt.datetime, float, int]:
     """Returns last timestamp of window of n slots with lowest sum in given date"""
-    query_area_date_exceptions(cur, area, date)
+    return cheapest_consecutive_slots_timerange(
+        cur,
+        area,
+        n,
+        start=local_midnight(date),
+        end=local_midnight(date + dt.timedelta(days=1)),
+    )
+
+
+def cheapest_consecutive_slots_timerange(
+    cur: psycopg.Cursor,
+    area: Area,
+    n: int,
+    start: dt.datetime,
+    end: dt.datetime,
+) -> tuple[dt.datetime, float, int]:
+    rows_count = entries_count(cur, area, start, end)
+    slots_count = get_slot_count(start, end)
+    if rows_count < slots_count:
+        # last market day the window needs, `end` itself is exclusive
+        date = (end - dt.timedelta(seconds=1)).astimezone(BIDDING_TZ).date()
+        prices = f"Prices for {date} (Brussels market day) in area {area.name}"
+        expected = f"expected on {date - dt.timedelta(days=1)} between 12:55 and 14:20 Brussels time"
+        if not may_be_published(date):
+            raise ValueError(f"{prices} are not published yet, {expected}")
+        if not should_be_published(date):
+            raise DataNotPublished(f"{prices} may not be published yet, {expected}")
+        raise IngestError(
+            f"Some prices between {start} and {end} in area {area.name} are missing from the database"
+        )
     if n <= 0:
         raise ValueError(f"n must be positive, got {n}")
-    rows = query_area_date(cur, area, date)
-    if n > len(rows):
-        raise ValueError(f"n must fit in one day ({len(rows)}), got {n}")
+    if n > rows_count:
+        raise ValueError(f"n must fit in one day ({rows_count}), got {n}")
     result = cur.execute(
         """
         WITH cte AS (
@@ -193,17 +244,39 @@ def cheapest_consecutive_slots(
         ORDER BY window_sum
         LIMIT 1
         """,
-        dict(
-            n=n,
-            area=area.name,
-            start=local_midnight(date),
-            end=local_midnight(date + dt.timedelta(days=1)),
-        ),
+        dict(n=n, area=area.name, start=start, end=end),
     ).fetchone()
     if result is None:
         raise AnalyzeError("Faulty query")
     ts, window_sum, rn = result
     return ts, float(window_sum), rn
+
+
+def cheapest_consecutive_mcp(
+    cur: psycopg.Cursor,
+    area: Area,
+    minutes: int,
+    start: dt.datetime,
+    end: dt.datetime,
+) -> tuple[dt.datetime, dt.datetime, float]:
+    """Finds cheapest consecutive `minutes` in restricted window from `start` to `end` in areas timezone"""
+    if minutes <= 0:
+        raise ValueError(f"minutes must be positive, got {minutes}")
+    if start >= end:
+        raise ValueError(f"start ({start}) must be before end ({end})")
+    ceil_slots = ceil(minutes * 60 / SLOT_DURATION)
+    window_end = end
+    end -= dt.timedelta(minutes=14, seconds=59)
+    if ceil_slots > get_slot_count(start, end):
+        raise ValueError(
+            f"{minutes} minutes don't fit between {start} and {window_end}, counting only whole 15-minute slots"
+        )
+    slots_end, window_sum, _rn = cheapest_consecutive_slots_timerange(
+        cur, area, ceil_slots, start, end
+    )
+    res_end = slots_end.astimezone(ZoneInfo(area.tz)) + dt.timedelta(minutes=15)
+    res_start = res_end - dt.timedelta(minutes=ceil_slots * 15)
+    return res_start, res_end, window_sum / ceil_slots
 
 
 def cheapest_consecutive_avg(
@@ -229,8 +302,20 @@ def cheapest_consecutive_avg(
 def get_date_data(
     cur: psycopg.Cursor, area: Area, date: dt.date, tz: ZoneInfo | None = None
 ):
+    entries = cur.execute(
+        """
+        SELECT ts, area, price
+        FROM prices
+        WHERE area = %(area)s AND %(start)s <= ts AND ts < %(end)s
+    """,
+        dict(
+            area=area.name,
+            start=local_midnight(date),
+            end=local_midnight(date + dt.timedelta(days=1)),
+        ),
+    ).fetchall()
     return pd.DataFrame(
-        data=query_area_date(cur, area, date, 1, tz),
+        data=entries,
         columns=np.array(["ts", "area", "price"]),
     )
 
