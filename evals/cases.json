@@ -1,0 +1,36 @@
+[
+  {
+    "id": "tartu-laundry",
+    "checks": "city to area, 'tomorrow', hours to minutes, a deadline as the end of the window",
+    "now": "2026-12-31 15:30, Europe/Tallinn",
+    "question": "I live in Tartu. Tomorrow I want to start a 3-hour wash after 13, but I can't make noise past 22:00. When should I start it?",
+    "expected": {
+      "area": "EE",
+      "minutes": 180,
+      "start": "2027-01-01 13:00",
+      "end": "2027-01-01 22:00"
+    }
+  },
+  {
+    "id": "berlin-area",
+    "checks": "Germany is DE_LU, not DE. The window is not scored: starting at midnight or now are both fine",
+    "now": "2026-12-31 09:00, Europe/Berlin",
+    "question": "I'm in Berlin. When is the cheapest hour today?",
+    "expected": {
+      "area": "DE_LU",
+      "minutes": 60
+    }
+  },
+  {
+    "id": "stockholm-area",
+    "checks": "a city in a split country, hours and a half to minutes, a window that ends at midnight",
+    "now": "2026-12-31 15:30, Europe/Stockholm",
+    "question": "I'm in Stockholm and need to charge my car for an hour and a half between 18:00 and midnight today. When is it cheapest?",
+    "expected": {
+      "area": "SE_3",
+      "minutes": 90,
+      "start": "2026-12-31 18:00",
+      "end": "2027-01-01 00:00"
+    }
+  }
+]
